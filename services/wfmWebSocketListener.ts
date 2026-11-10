@@ -52,10 +52,12 @@ function _failPending(reason: string): void {
   for (const command of [..._pending]) _settleCommand(command, new Error(reason));
 }
 
-/** The command a `...:ok` / `...:error` reply answers: by refId, else the oldest of that route. */
+/** The command a `...:ok` / `...:error` reply answers: by its id, else the oldest of that route. */
 function _commandFor(msg: Record<string, unknown>, route: string): PendingCommand | null {
   const base = route.replace(/:(ok|error)$/, "");
-  const refId = typeof msg.refId === "string" ? msg.refId : null;
+  // WFM echoes the command's id back as `id`; the docs call it `refId`.
+  const raw = msg.refId ?? msg.id;
+  const refId = typeof raw === "string" ? raw : null;
   return (
     (refId ? _pending.find((command) => command.id === refId) : undefined) ??
     _pending.find((command) => command.route === base) ??

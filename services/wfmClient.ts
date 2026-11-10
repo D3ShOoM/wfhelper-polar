@@ -289,6 +289,31 @@ async function _fetchCsrfToken(): Promise<string | null> {
   return _csrfToken;
 }
 
+// Cloudflare answers a WebSocket upgrade that carries no User-Agent with a 403
+// challenge, so the socket borrows the browser identity the HTTP calls use.
+const FALLBACK_CHROME_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+  `Chrome/${process.versions.chrome ?? "146.0.0.0"} Safari/537.36`;
+
+function _sessionUserAgent(): string | null {
+  try {
+    const electron = require("electron") as typeof import("electron");
+    if (electron?.app?.isReady()) return electron.session.defaultSession.getUserAgent() || null;
+  } catch {
+    // plain node (tests, scripts) - no electron runtime
+  }
+  return null;
+}
+
+/** User-Agent (and any earned clearance cookie) for a raw WebSocket to WFM. */
+export function browserIdentityHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    "User-Agent": _clearanceUa ?? _sessionUserAgent() ?? FALLBACK_CHROME_UA,
+  };
+  if (_clearanceCookie) headers.Cookie = _clearanceCookie;
+  return headers;
+}
+
 export function updateCsrfFromToken(token: string): void {
   _cookieJwt = token;
   const payload = _decodeJwtPayload(token);

@@ -419,7 +419,9 @@ export async function setManualStatus(status: WfmStatus): Promise<void> {
   _awayArmed = false;
   if (hadOverride) writeOverride();
   const applied = await _push(status);
-  if (!applied) throw new Error("Not logged in to Warframe.market.");
+  if (applied) return;
+  if (!wfmSession.getToken()) throw new Error("Not logged in to Warframe.market.");
+  throw new Error("Could not reach warframe.market to set the status.");
 }
 
 /** Warframe started or stopped. Edge-triggered by the main-process status poll. */
