@@ -42,6 +42,14 @@ let _idleAway = false;
 // A manual pick disarms the away rules; the next idle or game edge re-arms them.
 let _awayArmed = true;
 let _onChange: ((state: WfmPresenceState) => void) | null = null;
+// Last status this run sent and WFM accepted, so a socket drop can put it back;
+// cleared when another client (the website, a phone) changes the status.
+let _owned: WfmStatus | null = null;
+let _ownedAuto = false;
+// Set from a listener reconnect until WFM reports the status it kept.
+let _reconcileTimer: ReturnType<typeof setTimeout> | null = null;
+const RECONCILE_WAIT_MS = 5_000;
+let _restoreRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Neither override push expires, so both survive an app quit. The record
 // survives with them, letting the next run reclaim and restore a status it owns.
@@ -136,6 +144,7 @@ function _trackDeadline(statusUntil: string | null): void {
       _holdTimer = null;
       _expiresAt = null;
       _status = "invisible";
+      _owned = null;
       log.info("[WFMPresence] Hold elapsed - WFM dropped the status");
       _emit();
     },
@@ -158,6 +167,8 @@ async function _push(status: WfmStatus, auto = false): Promise<boolean> {
   try {
     const result = await wfmSession.setStatus(status, _durationFor(status, auto));
     _status = status;
+    _owned = status;
+    _ownedAuto = auto;
     _trackDeadline(result.statusUntil);
     _emit();
     return true;
@@ -328,8 +339,22 @@ export async function refreshFromServer(): Promise<void> {
  * This is the authoritative source for the expiry WFM is counting down. */
 export function applyServerStatus(payload: unknown): void {
   const record = (payload ?? {}) as { status?: unknown; statusUntil?: unknown };
-  const status = String(record.status ?? "").toLowerCase();
+  const raw = String(record.status ?? "").toLowerCase();
+  // WFM reports a dropped or hidden status as "offline"; to everyone else it is invisible.
+  const status = raw === "offline" ? "invisible" : raw;
   if (status !== "online" && status !== "ingame" && status !== "invisible") return;
+
+  if (_reconcileTimer) {
+    _endReconcile();
+    if (_wantsRestore(status)) {
+      void _restoreOwned();
+      return;
+    }
+  } else if (_owned && status !== _owned) {
+    // Another client changed it; that is the user's newest choice, not ours to undo.
+    _owned = null;
+    _clearRestoreRetry();
+  }
 
   // A status the site changed during a hold is the newest thing the user asked
   // for, so it becomes what the override puts back instead of the entry value.
@@ -340,6 +365,49 @@ export function applyServerStatus(payload: unknown): void {
   _status = status;
   _trackDeadline(typeof record.statusUntil === "string" ? record.statusUntil : null);
   _emit();
+}
+
+function _endReconcile(): void {
+  if (_reconcileTimer) clearTimeout(_reconcileTimer);
+  _reconcileTimer = null;
+}
+
+/** A visible status we sent without a duration dies with its connection. */
+function _wantsRestore(serverStatus: WfmStatus): boolean {
+  return _owned !== null && _owned !== "invisible" && serverStatus !== _owned;
+}
+
+async function _restoreOwned(): Promise<void> {
+  const status = _owned;
+  if (!status || !wfmSession.getToken()) return;
+  log.info(`[WFMPresence] Socket came back - putting the status back to ${status}`);
+  if (await _push(status, _ownedAuto)) return;
+  // Retry on the same clock as the override pushes, while the status is still ours.
+  _clearRestoreRetry();
+  _restoreRetryTimer = setTimeout(() => {
+    _restoreRetryTimer = null;
+    if (_owned === status) void _restoreOwned();
+  }, PUSH_RETRY_MS);
+  const timerRef = _restoreRetryTimer as { unref?: () => void };
+  if (typeof timerRef.unref === "function") timerRef.unref();
+}
+
+function _clearRestoreRetry(): void {
+  if (_restoreRetryTimer) clearTimeout(_restoreRetryTimer);
+  _restoreRetryTimer = null;
+}
+
+/** The listener signed in again after a drop. WFM announces the status it kept
+ *  right after; if that never comes, assume the drop took ours with it. */
+export function onReconnected(): void {
+  if (!_owned || _owned === "invisible") return;
+  _endReconcile();
+  _reconcileTimer = setTimeout(() => {
+    _reconcileTimer = null;
+    void _restoreOwned();
+  }, RECONCILE_WAIT_MS);
+  const timerRef = _reconcileTimer as { unref?: () => void };
+  if (typeof timerRef.unref === "function") timerRef.unref();
 }
 
 /** User picked a status: it wins over the auto and away rules, which only re-arm
@@ -377,6 +445,10 @@ export function needsIdlePolling(): boolean {
 export function reset(): void {
   _clearHold();
   _clearPushRetry();
+  _endReconcile();
+  _clearRestoreRetry();
+  _owned = null;
+  _ownedAuto = false;
   _status = null;
   _override = null;
   _preOverrideStatus = null;

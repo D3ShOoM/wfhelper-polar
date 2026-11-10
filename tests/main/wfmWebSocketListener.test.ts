@@ -25,6 +25,7 @@ class FakeSocket {
 const sockets: FakeSocket[] = [];
 
 vi.mock("../../services/wfmWebSocketCommon", () => ({
+  WFM_WS_TIMEOUT_MS: 15_000,
   createWfmWebSocket: vi.fn(() => {
     const socket = new FakeSocket();
     sockets.push(socket);
@@ -189,5 +190,96 @@ describe("wfmWebSocketListener token rotation", () => {
 
     expect(() => listener.updateListenerToken("second")).not.toThrow();
     expect(sockets).toHaveLength(1);
+  });
+});
+
+describe("wfmWebSocketListener commands", () => {
+  async function signedIn(onEvent = vi.fn(), onReconnected = vi.fn()) {
+    const listener = await freshListener();
+    const common = await import("../../services/wfmWebSocketCommon");
+    const send = vi.mocked(common.sendWfmWsMessage);
+    send.mockReturnValue("msg-1");
+    listener.startListening("token", onEvent, undefined, onReconnected);
+    sockets[0].emit("open");
+    sockets[0].emit("message", { route: "@wfm|cmd/auth/signIn:ok" });
+    return { listener, send, onEvent, onReconnected };
+  }
+
+  it("sends a status on the lasting socket and resolves with WFM's answer", async () => {
+    const { listener, send, onEvent } = await signedIn();
+    const answer = listener.sendCommand("@wfm|cmd/status/set", {
+      status: "online",
+      duration: null,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(send).toHaveBeenLastCalledWith(sockets[0], "@wfm|cmd/status/set", {
+      status: "online",
+      duration: null,
+    });
+    sockets[0].emit("message", {
+      route: "@wfm|cmd/status/set:ok",
+      refId: "msg-1",
+      payload: { status: "online", statusUntil: null },
+    });
+    await expect(answer).resolves.toEqual({ status: "online", statusUntil: null });
+    // Our own reply is not an outside status change.
+    expect(onEvent).not.toHaveBeenCalled();
+    expect(sockets).toHaveLength(1);
+    listener.stopListening();
+  });
+
+  it("rejects on a WFM error or a dropped socket", async () => {
+    const { listener } = await signedIn();
+    const refused = listener.sendCommand("@wfm|cmd/status/set", { status: "online" });
+    await vi.advanceTimersByTimeAsync(0);
+    sockets[0].emit("message", { route: "@wfm|cmd/status/set:error", payload: "app.nope" });
+    await expect(refused).rejects.toThrow("app.nope");
+
+    const dropped = listener.sendCommand("@wfm|cmd/status/set", { status: "online" });
+    await vi.advanceTimersByTimeAsync(0);
+    sockets[0].emit("close");
+    await expect(dropped).rejects.toThrow("closed");
+    listener.stopListening();
+  });
+
+  it("waits for a reconnect in progress before sending", async () => {
+    const { listener, send } = await signedIn();
+    sockets[0].emit("close");
+    send.mockClear();
+
+    const answer = listener.sendCommand("@wfm|cmd/status/set", { status: "ingame" });
+    // First reconnect waits about a second; the command's own timeout is 15.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(sockets).toHaveLength(2);
+    expect(send).not.toHaveBeenCalledWith(
+      expect.anything(),
+      "@wfm|cmd/status/set",
+      expect.anything(),
+    );
+    sockets[1].emit("open");
+    sockets[1].emit("message", { route: "@wfm|cmd/auth/signIn:ok" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send).toHaveBeenLastCalledWith(sockets[1], "@wfm|cmd/status/set", { status: "ingame" });
+    sockets[1].emit("message", { route: "@wfm|cmd/status/set:ok", payload: { status: "ingame" } });
+    await expect(answer).resolves.toEqual({ status: "ingame" });
+    listener.stopListening();
+  });
+
+  it("reports a reconnect, but not the first sign-in", async () => {
+    const { listener, onReconnected } = await signedIn();
+    expect(onReconnected).not.toHaveBeenCalled();
+
+    sockets[0].emit("close");
+    await advanceToNextSocket();
+    sockets[1].emit("open");
+    sockets[1].emit("message", { route: "@wfm|cmd/auth/signIn:ok" });
+    expect(onReconnected).toHaveBeenCalledTimes(1);
+    listener.stopListening();
+  });
+
+  it("refuses commands while not listening", async () => {
+    const listener = await freshListener();
+    await expect(listener.sendCommand("@wfm|cmd/status/set", {})).rejects.toThrow("not running");
   });
 });

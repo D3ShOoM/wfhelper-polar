@@ -21,13 +21,16 @@ export function createWfmWebSocket(options: { handshakeTimeout?: number } = {}):
   });
 }
 
+/** Sends one message; returns its id so a reply can be matched, or null when closed. */
 export function sendWfmWsMessage(
   socket: WebSocket,
   route: string,
   payload: Record<string, unknown>,
-): void {
-  if (socket.readyState !== WebSocket.OPEN) return;
-  socket.send(JSON.stringify({ route, payload, id: generateWfmWsId() }));
+): string | null {
+  if (socket.readyState !== WebSocket.OPEN) return null;
+  const id = generateWfmWsId();
+  socket.send(JSON.stringify({ route, payload, id }));
+  return id;
 }
 
 function rawDataToString(data: RawData): string {

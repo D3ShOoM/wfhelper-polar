@@ -68,7 +68,7 @@ async function withWfmError<T>(
 function _startSessionServices(): void {
   const token = wfmSession.getToken();
   if (!token) return;
-  startListening(token, _handleWfmEvent, _handleWfmAuthGiveUp);
+  startListening(token, _handleWfmEvent, _handleWfmAuthGiveUp, () => wfmPresence.onReconnected());
   void wfmPresence.refreshFromServer().then(() => wfmPresence.resync());
 }
 

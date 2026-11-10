@@ -110,10 +110,85 @@ describe("wfmPresence server pushes", () => {
 
   it("ignores payloads that carry no usable status", async () => {
     const presence = await freshPresence();
-    presence.applyServerStatus({ status: "offline" });
+    presence.applyServerStatus({ status: "away" });
     presence.applyServerStatus(null);
 
     expect(presence.getState().status).toBeNull();
+  });
+
+  it("shows a status WFM dropped to offline as invisible, not as still online", async () => {
+    const presence = await freshPresence();
+    await presence.setManualStatus("online");
+
+    presence.applyServerStatus({ status: "offline" });
+
+    expect(presence.getState().status).toBe("invisible");
+  });
+});
+
+describe("wfmPresence socket reconnect", () => {
+  it("puts back an open-ended status the dropped connection took with it", async () => {
+    const presence = await freshPresence();
+    await presence.setManualStatus("online");
+    setStatus.mockClear();
+
+    presence.onReconnected();
+    presence.applyServerStatus({ status: "offline" });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(setStatus).toHaveBeenCalledWith("online", null);
+    expect(presence.getState().status).toBe("online");
+  });
+
+  it("re-sends even when WFM announces nothing after the reconnect", async () => {
+    const presence = await freshPresence();
+    await presence.setManualStatus("online");
+    setStatus.mockClear();
+
+    presence.onReconnected();
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(setStatus).toHaveBeenCalledWith("online", null);
+  });
+
+  it("leaves a status WFM kept through the drop alone", async () => {
+    const presence = await freshPresence();
+    presence.setOptions({ autoIngameEnabled: false, holdMinutes: 30 });
+    await presence.setManualStatus("online");
+    setStatus.mockClear();
+
+    presence.onReconnected();
+    presence.applyServerStatus({ status: "online", statusUntil: null });
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(setStatus).not.toHaveBeenCalled();
+  });
+
+  it("does not undo a status another client set", async () => {
+    const presence = await freshPresence();
+    await presence.setManualStatus("online");
+    presence.applyServerStatus({ status: "ingame" });
+    setStatus.mockClear();
+
+    presence.onReconnected();
+    presence.applyServerStatus({ status: "offline" });
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(setStatus).not.toHaveBeenCalled();
+    expect(presence.getState().status).toBe("invisible");
+  });
+
+  it("keeps ingame open-ended when the game drove it", async () => {
+    const presence = await freshPresence();
+    presence.setOptions({ autoIngameEnabled: true, holdMinutes: 30 });
+    await presence.syncGameRunning(true);
+    setStatus.mockClear();
+
+    presence.onReconnected();
+    presence.applyServerStatus({ status: "offline" });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(setStatus).toHaveBeenCalledWith("ingame", null);
   });
 });
 

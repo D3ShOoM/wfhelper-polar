@@ -9,15 +9,40 @@ import {
   parseWfmWsMessage,
   sendWfmWsMessage,
 } from "./wfmWebSocketCommon";
+import * as listener from "./wfmWebSocketListener";
 
 const log = withScope("wfmWebSocket");
 
-/** Set the account status. `durationSeconds` asks WFM to expire it server-side, so
- * the countdown keeps running once we close the socket - or the whole app. */
-export function setStatusViaWebSocket(
+const STATUS_SET_ROUTE = "@wfm|cmd/status/set";
+
+function statusUntilOf(payload: unknown): string | null {
+  const until = (payload as { statusUntil?: unknown } | null)?.statusUntil;
+  return typeof until === "string" ? until : null;
+}
+
+/** Set the account status. WFM keeps a status sent without a duration only while
+ *  the connection that sent it stays up, so it goes over the listener's lasting
+ *  socket; `durationSeconds` asks WFM to hold it past a disconnect, then expire it. */
+export async function setStatusViaWebSocket(
   token: string,
   status: WfmStatus,
   durationSeconds: number | null = null,
+): Promise<{ statusUntil: string | null }> {
+  if (listener.isListening()) {
+    const payload = await listener.sendCommand(STATUS_SET_ROUTE, {
+      status,
+      duration: durationSeconds,
+    });
+    return { statusUntil: statusUntilOf(payload) };
+  }
+  return setStatusOnShortSocket(token, status, durationSeconds);
+}
+
+/** Only for when no listener runs: a status without a duration ends with this socket. */
+function setStatusOnShortSocket(
+  token: string,
+  status: WfmStatus,
+  durationSeconds: number | null,
 ): Promise<{ statusUntil: string | null }> {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -65,13 +90,12 @@ export function setStatusViaWebSocket(
       }
 
       if (route.includes("auth/signIn:ok")) {
-        sendWfmWsMessage(socket, "@wfm|cmd/status/set", { status, duration: durationSeconds });
+        sendWfmWsMessage(socket, STATUS_SET_ROUTE, { status, duration: durationSeconds });
         return;
       }
 
       if (route.includes("status/set:ok")) {
-        const until = (msg.payload as { statusUntil?: unknown } | null)?.statusUntil;
-        statusUntil = typeof until === "string" ? until : null;
+        statusUntil = statusUntilOf(msg.payload);
         statusOk = true;
         done(null);
       }
