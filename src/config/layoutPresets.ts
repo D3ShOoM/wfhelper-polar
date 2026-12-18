@@ -56,6 +56,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
         show("market.alerts", "full"),
         show("market.rivens", "full"),
         show("market.browse", "full"),
+        show("market.ducats", "full"),
       ],
       analytics: [
         show("analytics.summary", "full"),
@@ -96,6 +97,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
         show("market.alerts", "full"),
         show("market.rivens", "full"),
         show("market.browse", "full"),
+        show("market.ducats", "full"),
       ],
       analytics: [
         show("analytics.summary", "full"),
@@ -138,6 +140,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
         show("market.orders", "full"),
         show("market.rivens", "full"),
         show("market.browse", "full"),
+        show("market.ducats", "full"),
         show("market.alerts", "full"),
       ],
       analytics: [
@@ -181,6 +184,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
         show("market.reviewBanner", "full"),
         show("market.orders", "full"),
         show("market.browse", "full"),
+        show("market.ducats", "full"),
         show("market.rivens", "full"),
         show("market.alerts", "full"),
       ],
@@ -227,6 +231,7 @@ export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
         show("market.rivens", "full"),
         show("market.alerts", "full"),
         show("market.browse", "full"),
+        show("market.ducats", "full"),
       ],
       analytics: [
         show("analytics.summary", "full"),
