@@ -1,0 +1,190 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  buildDucatSellers,
+  clampLineQuantity,
+  defaultDucatViewPrefs,
+  ducatWhisper,
+  estimateTradeTax,
+  linePlatinum,
+  sortDucatSellers,
+  sumLines,
+  tradesNeeded,
+  whisperLineText,
+  type DucatFilter,
+  type DucatPart,
+} from "../../../../src/lib/wfm/ducatDeals";
+import type { OrderBookEntry } from "../../../../src/lib/wfm/orderBook";
+
+function order(
+  userName: string,
+  platinum: number,
+  extra: Partial<OrderBookEntry> = {},
+): OrderBookEntry {
+  const perTrade = extra.perTrade ?? 1;
+  return {
+    userName,
+    platinum,
+    status: "ingame",
+    quantity: 1,
+    perTrade,
+    unitPlatinum: platinum / perTrade,
+    rank: null,
+    avatar: null,
+    ...extra,
+  } as OrderBookEntry;
+}
+
+const BLADE: DucatPart = { slug: "orthos_prime_blade", name: "Orthos Prime Blade", ducats: 45 };
+const GRIP: DucatPart = { slug: "paris_prime_grip", name: "Paris Prime Grip", ducats: 45 };
+const BP: DucatPart = { slug: "lavos_prime_blueprint", name: "Lavos Prime Blueprint", ducats: 100 };
+const CHEAP: DucatPart = { slug: "bo_prime_handle", name: "Bo Prime Handle", ducats: 15 };
+
+const FILTER: DucatFilter = {
+  tiers: [15, 45, 65, 100],
+  minRatio: null,
+  maxUnitPrice: null,
+  status: "ingame",
+  minItems: null,
+  maxTotal: null,
+};
+
+describe("buildDucatSellers", () => {
+  const books = [
+    {
+      part: BLADE,
+      sell: [
+        order("Alpha", 3),
+        order("Alpha", 2, { quantity: 3 }),
+        order("Bravo", 5),
+        order("Away", 1, { status: "offline" }),
+      ],
+    },
+    { part: GRIP, sell: [order("Alpha", 3), order("Bravo", 2)] },
+    { part: BP, sell: [order("Bravo", 10)] },
+    { part: CHEAP, sell: [order("Alpha", 1)] },
+  ];
+
+  it("groups each seller's cheapest order per part and totals the bundle", () => {
+    const sellers = buildDucatSellers(books, FILTER);
+    const alpha = sellers.find((seller) => seller.userName === "Alpha")!;
+    expect(alpha.lines.map((line) => [line.slug, line.entry.platinum])).toEqual([
+      ["orthos_prime_blade", 2],
+      ["paris_prime_grip", 3],
+      ["bo_prime_handle", 1],
+    ]);
+    // 3 blades at 2p + a 1p handle + a 3p grip.
+    expect(alpha.totalPlatinum).toBe(10);
+    expect(alpha.totalDucats).toBe(45 * 3 + 15 + 45);
+    expect(alpha.parts).toBe(5);
+    expect(alpha.ratio).toBeCloseTo(19.5);
+    expect(sellers.map((seller) => seller.userName).sort()).toEqual(["Alpha", "Bravo"]);
+  });
+
+  it("applies the ratio, price, value, size and total filters", () => {
+    const ratio = buildDucatSellers(books, { ...FILTER, minRatio: 15 });
+    expect(ratio.find((s) => s.userName === "Bravo")!.lines.map((l) => l.slug)).toEqual([
+      "paris_prime_grip",
+    ]);
+    const price = buildDucatSellers(books, { ...FILTER, maxUnitPrice: 2 });
+    expect(price.find((s) => s.userName === "Alpha")!.lines).toHaveLength(2);
+    const tiers = buildDucatSellers(books, { ...FILTER, tiers: [100] });
+    expect(tiers.map((s) => s.userName)).toEqual(["Bravo"]);
+    const size = buildDucatSellers(books, { ...FILTER, minItems: 3 });
+    expect(size.map((s) => s.userName).sort()).toEqual(["Alpha", "Bravo"]);
+    const total = buildDucatSellers(books, { ...FILTER, maxTotal: 12 });
+    expect(total.map((s) => s.userName)).toEqual(["Alpha"]);
+    const everyone = buildDucatSellers(books, { ...FILTER, status: "all" });
+    expect(everyone.map((s) => s.userName)).toContain("Away");
+  });
+
+  it("leaves out the signed-in user's own orders", () => {
+    const sellers = buildDucatSellers(books, FILTER, "alpha");
+    expect(sellers.map((s) => s.userName)).toEqual(["Bravo"]);
+  });
+});
+
+describe("sortDucatSellers", () => {
+  const sellers = buildDucatSellers(
+    [
+      { part: BLADE, sell: [order("Alpha", 2), order("Bravo", 3), order("Charlie", 1)] },
+      { part: GRIP, sell: [order("Bravo", 3)] },
+    ],
+    FILTER,
+  );
+
+  it("sorts by any column both ways", () => {
+    const names = (key: Parameters<typeof sortDucatSellers>[1], dir: "asc" | "desc") =>
+      sortDucatSellers(sellers, key, dir).map((s) => s.userName);
+    expect(names("ducats", "desc")).toEqual(["Bravo", "Charlie", "Alpha"]);
+    expect(names("ratio", "desc")).toEqual(["Charlie", "Alpha", "Bravo"]);
+    expect(names("ratio", "asc")).toEqual(["Bravo", "Alpha", "Charlie"]);
+    expect(names("platinum", "asc")).toEqual(["Charlie", "Alpha", "Bravo"]);
+    expect(names("items", "desc")[0]).toBe("Bravo");
+    expect(names("seller", "desc")).toEqual(["Charlie", "Bravo", "Alpha"]);
+  });
+});
+
+describe("line quantities", () => {
+  it("keeps whole packs of a bulk order and prices them per pack", () => {
+    const bulk = order("Pack", 12, { perTrade: 6, quantity: 18 });
+    expect(clampLineQuantity(bulk, 7)).toBe(6);
+    expect(clampLineQuantity(bulk, 100)).toBe(18);
+    expect(clampLineQuantity(bulk, 0)).toBe(6);
+    expect(linePlatinum(bulk, 12)).toBe(24);
+    const single = order("One", 3, { quantity: 4 });
+    expect(clampLineQuantity(single, 2)).toBe(2);
+    expect(linePlatinum(single, 2)).toBe(6);
+  });
+
+  it("totals picked lines, trades and the bazaar tax", () => {
+    const [seller] = buildDucatSellers(
+      [{ part: BLADE, sell: [order("Alpha", 2, { quantity: 3 })] }],
+      FILTER,
+    );
+    const totals = sumLines([{ line: seller.lines[0], quantity: 2 }]);
+    expect(totals).toEqual({ items: 1, parts: 2, ducats: 90, platinum: 4 });
+    expect(tradesNeeded(6)).toBe(1);
+    expect(tradesNeeded(7)).toBe(2);
+    expect(estimateTradeTax(10)).toBe(22_000);
+  });
+});
+
+describe("ducatWhisper", () => {
+  it("lists each line with its price and the total, without ducats", () => {
+    const lines = [
+      whisperLineText("Orthos Prime Blade", 1, 2),
+      whisperLineText("Orthos Prime Blueprint", 3, 6),
+    ];
+    expect(ducatWhisper("Seller", lines, 8)).toEqual([
+      "/w Seller Hi! WTB: Orthos Prime Blade 2p, Orthos Prime Blueprint x3 6p - total 8p",
+    ]);
+    expect(ducatWhisper("Seller", [], 0)).toEqual([]);
+  });
+
+  it("splits a long list so every message fits the chat limit", () => {
+    const lines = Array.from({ length: 14 }, (_, i) =>
+      whisperLineText(`Voruna Prime Neuroptics Blueprint ${i}`, 1, 3),
+    );
+    const messages = ducatWhisper("SomeLongSellerName", lines, 42);
+    expect(messages.length).toBeGreaterThan(1);
+    for (const message of messages) expect(message.length).toBeLessThanOrEqual(280);
+    expect(messages[0]).toMatch(/^\/w SomeLongSellerName Hi! WTB \(1\/\d\): /);
+    expect(messages[messages.length - 1]).toMatch(/ - total 42p$/);
+    expect(messages.slice(0, -1).some((m) => m.includes("total"))).toBe(false);
+    const joined = messages.map((m) => m.replace(/^.*?\): /, "").replace(/ - total 42p$/, ""));
+    expect(joined.join(", ").split(", ")).toEqual(lines);
+  });
+});
+
+describe("view prefs", () => {
+  it("defaults to high-value parts, in-game sellers and most ducats first", () => {
+    expect(defaultDucatViewPrefs()).toMatchObject({
+      tiers: [45, 65, 100],
+      minRatio: 15,
+      status: "ingame",
+      sortBy: "ducats",
+      sortDirection: "desc",
+    });
+  });
+});

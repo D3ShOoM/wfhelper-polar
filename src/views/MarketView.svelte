@@ -7,6 +7,7 @@
   const MARKET_RIVEN_SECTIONS = ["market.reviewBanner", "market.rivens"];
   const MARKET_BROWSE_SECTIONS = ["market.browse"];
   const MARKET_ALERT_SECTIONS = ["market.alerts"];
+  const MARKET_DUCAT_SECTIONS = ["market.ducats"];
 
   registerSections("market", [
     {
@@ -37,6 +38,14 @@
       id: "market.browse",
       view: "market",
       labelKey: "market.browseTitle",
+      defaultSpan: "full",
+      minSpan: "full",
+      canHide: false,
+    },
+    {
+      id: "market.ducats",
+      view: "market",
+      labelKey: "ducats.title",
       defaultSpan: "full",
       minSpan: "full",
       canHide: false,
@@ -79,6 +88,7 @@
   import LayoutGrid from "../components/layout/LayoutGrid.svelte";
   import SharedFilterBar from "../components/SharedFilterBar.svelte";
   import MarketBrowseView from "../components/market/MarketBrowseView.svelte";
+  import DucatDealsView from "../components/market/DucatDealsView.svelte";
   import MarketAlertsView from "../components/market/alerts/MarketAlertsView.svelte";
   import MarketContractRow from "../components/market/MarketContractRow.svelte";
   import MarketOrderRow from "../components/market/MarketOrderRow.svelte";
@@ -155,6 +165,7 @@
     { key: "buy", label: $tr("market.tab.buy") },
     { key: "rivens", label: $tr("common.rivens") },
     { key: "browse", label: $tr("market.tab.browse") },
+    { key: "ducats", label: $tr("common.ducats") },
     { key: "alerts", label: $tr("common.alerts") },
   ];
 
@@ -1007,6 +1018,26 @@
     <LayoutGrid view="market" only={MARKET_BROWSE_SECTIONS} gapClass="gap-0" let:sectionId>
       {#if sectionId === "market.browse"}
         <MarketBrowseView />
+      {/if}
+    </LayoutGrid>
+  {:else if $marketViewState.typeTab === "ducats"}
+    <!-- Ducat deals read public order books, so they work logged out. -->
+    <div class="view-header">
+      <h2>{$tr("ducats.title")}</h2>
+      <div class="view-controls gap-2">
+        <EditLayoutBar view="market" only={MARKET_DUCAT_SECTIONS} />
+      </div>
+    </div>
+    <div class="mb-2.5 flex items-end border-b border-border-subtle">
+      <HeaderTabs
+        options={orderTypeTabs}
+        activeKey={$marketViewState.typeTab}
+        onSelect={handleTypeTabSelect}
+      />
+    </div>
+    <LayoutGrid view="market" only={MARKET_DUCAT_SECTIONS} gapClass="gap-0" let:sectionId>
+      {#if sectionId === "market.ducats"}
+        <DucatDealsView />
       {/if}
     </LayoutGrid>
   {:else if $marketViewState.typeTab === "alerts"}
