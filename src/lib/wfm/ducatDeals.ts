@@ -5,8 +5,9 @@ import { matchesSellerStatus, whisperTarget, type SellerStatusFilter } from "./o
 
 /** Ducat values prime parts come in. */
 export const DUCAT_TIERS = [15, 25, 45, 65, 100] as const;
-/** A trade window holds six items per side. */
-const ITEMS_PER_TRADE = 6;
+/** A trade window holds six items per side, and every copy of a part takes
+ *  its own slot (only platinum stacks). */
+const SLOTS_PER_TRADE = 6;
 /** In-game private messages are cut at 300 characters; keep a margin. */
 const WHISPER_MAX_LENGTH = 280;
 
@@ -38,12 +39,11 @@ export interface DucatSeller {
   ratio: number;
 }
 
-export type DucatSortKey = "ducats" | "ratio" | "platinum" | "items" | "seller";
+export type DucatSortKey = "ducats" | "ratio" | "platinum" | "parts" | "seller";
 
 export interface DucatFilter {
   tiers: number[];
   minRatio: number | null;
-  maxUnitPrice: number | null;
   status: SellerStatusFilter;
   minItems: number | null;
   maxTotal: number | null;
@@ -54,7 +54,7 @@ export interface DucatViewPrefs extends DucatFilter {
   sortDirection: SortDirection;
 }
 
-const DUCAT_SORT_KEYS: readonly DucatSortKey[] = ["ducats", "ratio", "platinum", "items", "seller"];
+const DUCAT_SORT_KEYS: readonly DucatSortKey[] = ["ducats", "ratio", "platinum", "parts", "seller"];
 
 function positive(value: number | null): number | null {
   return value != null && Number.isFinite(value) && value > 0 ? value : null;
@@ -83,7 +83,6 @@ export function buildDucatSellers(
 ): DucatSeller[] {
   const tiers = new Set(filter.tiers);
   const minRatio = positive(filter.minRatio) ?? 0;
-  const maxUnit = positive(filter.maxUnitPrice);
   const own = ownUserName?.toLowerCase() ?? null;
   const bySeller = new Map<string, { status: string | null; lines: Map<string, DucatLine> }>();
 
@@ -93,7 +92,6 @@ export function buildDucatSellers(
       if (!entry.userName || entry.unitPlatinum <= 0) continue;
       if (own && entry.userName.toLowerCase() === own) continue;
       if (!matchesSellerStatus(entry.status, filter.status)) continue;
-      if (maxUnit != null && entry.unitPlatinum > maxUnit) continue;
       const ratio = part.ducats / entry.unitPlatinum;
       if (ratio < minRatio) continue;
       let seller = bySeller.get(entry.userName);
@@ -155,8 +153,9 @@ export function sumLines(picks: ReadonlyArray<{ line: DucatLine; quantity: numbe
   return { items: picks.length, parts, ducats, platinum };
 }
 
-export function tradesNeeded(items: number): number {
-  return Math.ceil(items / ITEMS_PER_TRADE);
+/** Trades to receive `parts` parts: one slot per copy. */
+export function tradesNeeded(parts: number): number {
+  return Math.ceil(parts / SLOTS_PER_TRADE);
 }
 
 /** Direction a sort starts at: totals read biggest first, names A to Z. */
@@ -187,8 +186,8 @@ export function sortDucatSellers(
         return a.ratio - b.ratio;
       case "platinum":
         return a.totalPlatinum - b.totalPlatinum;
-      case "items":
-        return a.lines.length - b.lines.length;
+      case "parts":
+        return a.parts - b.parts;
       case "seller":
         return a.userName.localeCompare(b.userName, undefined, { sensitivity: "base" });
     }
@@ -275,7 +274,6 @@ export function defaultDucatViewPrefs(): DucatViewPrefs {
   return {
     tiers: [45, 65, 100],
     minRatio: 15,
-    maxUnitPrice: null,
     status: "ingame",
     minItems: null,
     maxTotal: null,
@@ -303,11 +301,16 @@ function normalizeDucatViewPrefs(parsed: unknown): DucatViewPrefs {
   return {
     tiers: tiers.length > 0 ? tiers : fallback.tiers,
     minRatio: "minRatio" in saved ? storedNumber(saved.minRatio) : fallback.minRatio,
-    maxUnitPrice: storedNumber(saved.maxUnitPrice),
     status: isOneOf(STATUS_FILTERS, saved.status) ? saved.status : fallback.status,
     minItems: storedNumber(saved.minItems),
     maxTotal: storedNumber(saved.maxTotal),
-    sortBy: isOneOf(DUCAT_SORT_KEYS, saved.sortBy) ? saved.sortBy : fallback.sortBy,
+    // "items" was the sort before it counted parts.
+    sortBy:
+      saved.sortBy === "items"
+        ? "parts"
+        : isOneOf(DUCAT_SORT_KEYS, saved.sortBy)
+          ? saved.sortBy
+          : fallback.sortBy,
     sortDirection: isOneOf(DIRECTIONS, saved.sortDirection)
       ? saved.sortDirection
       : fallback.sortDirection,

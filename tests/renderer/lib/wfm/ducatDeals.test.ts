@@ -49,7 +49,6 @@ const CHEAP: DucatPart = { slug: "bo_prime_handle", name: "Bo Prime Handle", duc
 const FILTER: DucatFilter = {
   tiers: [15, 45, 65, 100],
   minRatio: null,
-  maxUnitPrice: null,
   status: "ingame",
   minItems: null,
   maxTotal: null,
@@ -87,13 +86,11 @@ describe("buildDucatSellers", () => {
     expect(sellers.map((seller) => seller.userName).sort()).toEqual(["Alpha", "Bravo"]);
   });
 
-  it("applies the ratio, price, value, size and total filters", () => {
+  it("applies the ratio, value, size and total filters", () => {
     const ratio = buildDucatSellers(books, { ...FILTER, minRatio: 15 });
     expect(ratio.find((s) => s.userName === "Bravo")!.lines.map((l) => l.slug)).toEqual([
       "paris_prime_grip",
     ]);
-    const price = buildDucatSellers(books, { ...FILTER, maxUnitPrice: 2 });
-    expect(price.find((s) => s.userName === "Alpha")!.lines).toHaveLength(2);
     const tiers = buildDucatSellers(books, { ...FILTER, tiers: [100] });
     expect(tiers.map((s) => s.userName)).toEqual(["Bravo"]);
     const size = buildDucatSellers(books, { ...FILTER, minItems: 3 });
@@ -126,8 +123,28 @@ describe("sortDucatSellers", () => {
     expect(names("ratio", "desc")).toEqual(["Charlie", "Alpha", "Bravo"]);
     expect(names("ratio", "asc")).toEqual(["Bravo", "Alpha", "Charlie"]);
     expect(names("platinum", "asc")).toEqual(["Charlie", "Alpha", "Bravo"]);
-    expect(names("items", "desc")[0]).toBe("Bravo");
+    // Bravo lists two parts, the others one each.
+    expect(names("parts", "desc")[0]).toBe("Bravo");
     expect(names("seller", "desc")).toEqual(["Charlie", "Bravo", "Alpha"]);
+  });
+});
+
+describe("part count", () => {
+  it("counts every copy, since each copy takes its own trade slot", () => {
+    const sellers = buildDucatSellers(
+      [
+        { part: BLADE, sell: [order("Stack", 2, { quantity: 4 }), order("Pair", 2)] },
+        { part: GRIP, sell: [order("Pair", 2)] },
+      ],
+      FILTER,
+    );
+    expect(sortDucatSellers(sellers, "parts", "desc").map((s) => s.userName)).toEqual([
+      "Stack",
+      "Pair",
+    ]);
+    // Four copies of one part fill four of the six slots; seven need two trades.
+    expect(tradesNeeded(4)).toBe(1);
+    expect(tradesNeeded(7)).toBe(2);
   });
 });
 

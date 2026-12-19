@@ -52,6 +52,8 @@ test("Ducat deals group cheap prime parts by seller with a priced whisper", asyn
         lavos_prime_blueprint: [{ type: "sell", platinum: 5, quantity: 1, user: ingame("Bravo") }],
         bo_prime_handle: [{ type: "sell", platinum: 1, quantity: 1, user: ingame("Alpha") }],
       };
+      // Tests edit the market through this, so both endpoints always agree.
+      (window as Window & { ducatBooks?: Record<string, unknown[]> }).ducatBooks = books;
       const originalFetch = window.fetch;
       window.fetch = async (input, init) => {
         const url =
@@ -67,7 +69,6 @@ test("Ducat deals group cheap prime parts by seller with a priced whisper", asyn
         }
         if (url.endsWith("/v2/orders/recent")) return json([]);
         type Hooks = Window & {
-          sellerOrders?: Record<string, unknown[]>;
           sellerCalls?: Record<string, number>;
         };
         const hooks = window as Hooks;
@@ -81,7 +82,7 @@ test("Ducat deals group cheap prime parts by seller with a priced whisper", asyn
               .filter((row) => row.user.slug === seller)
               .map((row) => ({ ...row, user: undefined, itemId: `id-${part}` })),
           );
-          return json(hooks.sellerOrders?.[seller] ?? listed);
+          return json(listed);
         }
         const profile = /\/v2\/user\/([^/?]+)$/.exec(url);
         if (profile) {
@@ -137,6 +138,9 @@ test("Ducat deals group cheap prime parts by seller with a priced whisper", asyn
     await expect.poll(names).toEqual(["Spaced Name", "Alpha", "Bravo"]);
     await view.locator("[data-ducat-sort] .sort-control-direction").click();
     await expect.poll(names).toEqual(["Bravo", "Alpha", "Spaced Name"]);
+    // Part count: Alpha has 3 blades + a grip, Bravo 3 single parts.
+    await sort.selectOption("parts");
+    await expect.poll(names).toEqual(["Alpha", "Bravo", "Spaced Name"]);
     await sort.selectOption("ducats");
 
     await view.locator('[data-ducat-tier="15"]').click();
@@ -175,28 +179,25 @@ test("Ducat deals group cheap prime parts by seller with a priced whisper", asyn
             "alpha-1234"
           ] ?? 0,
       );
-    expect(await sellerCalls()).toBeGreaterThan(0);
+    await expect.poll(sellerCalls).toBeGreaterThan(0);
+    await expect(alpha.locator("[data-ducat-seller-checked]")).toContainText("Prices checked");
 
     // He sold the grip and the handle and listed a Lavos since: one refresh shows all of it.
     await page.evaluate(() => {
-      (window as Window & { sellerOrders?: Record<string, unknown[]> }).sellerOrders = {
-        "alpha-1234": [
-          {
-            type: "sell",
-            platinum: 2,
-            quantity: 3,
-            visible: true,
-            itemId: "id-orthos_prime_blade",
-          },
-          {
-            type: "sell",
-            platinum: 4,
-            quantity: 1,
-            visible: true,
-            itemId: "id-lavos_prime_blueprint",
-          },
-        ],
-      };
+      type Row = { platinum: number; user: { ingameName: string } };
+      const books = (window as Window & { ducatBooks?: Record<string, Row[]> }).ducatBooks!;
+      const alphaUser = books.orthos_prime_blade.find(
+        (row) => row.user.ingameName === "Alpha",
+      )!.user;
+      for (const part of ["paris_prime_grip", "bo_prime_handle"]) {
+        books[part] = books[part].filter((row) => row.user.ingameName !== "Alpha");
+      }
+      books.lavos_prime_blueprint.push({
+        type: "sell",
+        platinum: 4,
+        quantity: 1,
+        user: alphaUser,
+      } as Row);
     });
     await alpha.locator("[data-ducat-seller-refresh]").click();
     await expect(whisper).toHaveText(

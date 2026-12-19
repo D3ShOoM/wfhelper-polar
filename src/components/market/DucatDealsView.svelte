@@ -61,7 +61,7 @@
     ducats: "ducats.sort.ducats",
     ratio: "ducats.sort.ratio",
     platinum: "ducats.sort.platinum",
-    items: "ducats.sort.items",
+    parts: "ducats.sort.parts",
     seller: "ducats.sort.seller",
   };
 
@@ -369,26 +369,6 @@
             sellerLimit = MAX_SELLERS;
           }}
         />
-      </label>
-      <label class="grid gap-1">
-        <span class="text-xs uppercase tracking-[0.05em] text-text-muted"
-          >{$translate("ducats.maxUnitPrice")}</span
-        >
-        <span class="flex items-center gap-1.5">
-          <input
-            class={INPUT_CLASS}
-            type="number"
-            min="0"
-            placeholder={$translate("filters.any")}
-            value={prefs.maxUnitPrice ?? ""}
-            data-ducat-max-price
-            oninput={(event) => {
-              prefs.maxUnitPrice = numberInput(event);
-              sellerLimit = MAX_SELLERS;
-            }}
-          />
-          <span class="text-xs text-text-muted">p</span>
-        </span>
       </label>
       <div class="grid gap-1">
         <span class="text-xs uppercase tracking-[0.05em] text-text-muted"
@@ -746,7 +726,7 @@
                 </div>
                 {#if sum.items > 0}
                   <div class="text-xs text-text-muted">
-                    {$translate("ducats.trades", { trades: tradesNeeded(sum.items) })}
+                    {$translate("ducats.trades", { trades: tradesNeeded(sum.parts) })}
                   </div>
                 {/if}
                 <div class="flex items-center gap-2 text-xs text-text-muted">
