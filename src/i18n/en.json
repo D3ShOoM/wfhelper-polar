@@ -2617,7 +2617,7 @@
   "ducats.title": "Ducat deals",
   "ducats.minRatio": "Min ducats / plat",
   "ducats.ducatValue": "Ducats per part",
-  "ducats.minItems": "Min items",
+  "ducats.minParts": "Min parts",
   "ducats.maxTotal": "Max total",
   "ducats.sort.ducats": "Total ducats",
   "ducats.sort.ratio": "Ducats / plat",

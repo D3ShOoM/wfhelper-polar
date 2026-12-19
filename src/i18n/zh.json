@@ -2597,7 +2597,7 @@
   "ducats.title": "杜卡德金币优惠",
   "ducats.minRatio": "最低杜卡德金币/白金",
   "ducats.ducatValue": "单件杜卡德金币",
-  "ducats.minItems": "最少物品数",
+  "ducats.minParts": "最少部件数",
   "ducats.maxTotal": "最高总价",
   "ducats.sort.ducats": "杜卡德金币总数",
   "ducats.sort.ratio": "杜卡德金币/白金",

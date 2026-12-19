@@ -45,7 +45,8 @@ export interface DucatFilter {
   tiers: number[];
   minRatio: number | null;
   status: SellerStatusFilter;
-  minItems: number | null;
+  /** Copies count: each one takes its own trade slot. */
+  minParts: number | null;
   maxTotal: number | null;
 }
 
@@ -111,15 +112,15 @@ export function buildDucatSellers(
     }
   }
 
-  const minItems = positive(filter.minItems) ?? 1;
+  const minParts = positive(filter.minParts) ?? 1;
   const maxTotal = positive(filter.maxTotal);
   const out: DucatSeller[] = [];
   for (const [userName, { status, lines }] of bySeller) {
-    if (lines.size < minItems) continue;
     const sorted = [...lines.values()].sort(
       (a, b) => b.ratio - a.ratio || b.ducats - a.ducats || a.name.localeCompare(b.name),
     );
     const totals = sumLines(sorted.map((line) => ({ line, quantity: line.entry.quantity })));
+    if (totals.parts < minParts) continue;
     if (maxTotal != null && totals.platinum > maxTotal) continue;
     out.push({
       userName,
@@ -275,7 +276,7 @@ export function defaultDucatViewPrefs(): DucatViewPrefs {
     tiers: [45, 65, 100],
     minRatio: 15,
     status: "ingame",
-    minItems: null,
+    minParts: null,
     maxTotal: null,
     sortBy: "ducats",
     sortDirection: "desc",
@@ -302,7 +303,8 @@ function normalizeDucatViewPrefs(parsed: unknown): DucatViewPrefs {
     tiers: tiers.length > 0 ? tiers : fallback.tiers,
     minRatio: "minRatio" in saved ? storedNumber(saved.minRatio) : fallback.minRatio,
     status: isOneOf(STATUS_FILTERS, saved.status) ? saved.status : fallback.status,
-    minItems: storedNumber(saved.minItems),
+    // Older builds counted distinct items as "minItems".
+    minParts: storedNumber(saved.minParts ?? saved.minItems),
     maxTotal: storedNumber(saved.maxTotal),
     // "items" was the sort before it counted parts.
     sortBy:

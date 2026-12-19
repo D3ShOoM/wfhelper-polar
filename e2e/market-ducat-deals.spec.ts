@@ -142,6 +142,10 @@ test("Ducat deals group cheap prime parts by seller with a priced whisper", asyn
     await sort.selectOption("parts");
     await expect.poll(names).toEqual(["Alpha", "Bravo", "Spaced Name"]);
     await sort.selectOption("ducats");
+    // Min parts counts copies too: only Alpha has 4.
+    await view.locator("[data-ducat-min-parts]").fill("4");
+    await expect.poll(names).toEqual(["Alpha"]);
+    await view.locator("[data-ducat-min-parts]").fill("");
 
     await view.locator('[data-ducat-tier="15"]').click();
     await expect(
