@@ -14,6 +14,8 @@ import {
   type DucatPart,
 } from "../../../../src/lib/wfm/ducatDeals";
 import type { OrderBookEntry } from "../../../../src/lib/wfm/orderBook";
+import { orderWhisper } from "../../../../src/lib/wfm/orderRows";
+import { dealCandidates } from "../../../../src/stores/ducatScan";
 
 function order(
   userName: string,
@@ -196,5 +198,37 @@ describe("view prefs", () => {
       sortBy: "ducats",
       sortDirection: "desc",
     });
+  });
+});
+
+describe("dealCandidates", () => {
+  const parts = [BLADE, GRIP, BP];
+  const books = {
+    orthos_prime_blade: { loadedAt: 1, sell: [order("A", 3)] },
+    paris_prime_grip: { loadedAt: 1, sell: [order("A", 4), order("B", 9)] },
+  };
+
+  it("re-checks parts near the ratio line and parts never loaded", () => {
+    // 45/3 = 15 and 45/4 = 11.25 both clear 80% of 14; Lavos was never loaded.
+    expect(dealCandidates({ books }, parts, 14)).toEqual([
+      "orthos_prime_blade",
+      "paris_prime_grip",
+      "lavos_prime_blueprint",
+    ]);
+    expect(dealCandidates({ books }, parts, 16)).toEqual([
+      "orthos_prime_blade",
+      "lavos_prime_blueprint",
+    ]);
+    expect(dealCandidates({ books }, parts, null)).toHaveLength(3);
+  });
+});
+
+describe("orderWhisper", () => {
+  it("quotes a seller name with a space", () => {
+    const t = (_key: string, params?: Record<string, unknown>) => `/w ${String(params?.user)}`;
+    expect(orderWhisper(t as never, "sell", order("Big Seller", 3), "Item")).toBe(
+      '/w "Big Seller"',
+    );
+    expect(orderWhisper(t as never, "sell", order("Solo", 3), "Item")).toBe("/w Solo");
   });
 });

@@ -44,6 +44,7 @@ test("Ducat deals group cheap prime parts by seller with a priced whisper", asyn
         paris_prime_grip: [
           { type: "sell", platinum: 3, quantity: 1, user: ingame("Alpha") },
           { type: "sell", platinum: 2, quantity: 1, user: ingame("Bravo") },
+          { type: "sell", platinum: 2, quantity: 1, user: ingame("Spaced Name") },
         ],
         lavos_prime_blueprint: [{ type: "sell", platinum: 5, quantity: 1, user: ingame("Bravo") }],
         bo_prime_handle: [{ type: "sell", platinum: 1, quantity: 1, user: ingame("Alpha") }],
@@ -59,9 +60,13 @@ test("Ducat deals group cheap prime parts by seller with a priced whisper", asyn
             headers: { "Content-Type": "application/json" },
           });
         if (url.endsWith("/v2/items")) {
-          return json(parts.map(([slug, , ducats]) => ({ slug, ducats })));
+          return json(parts.map(([slug, , ducats]) => ({ id: `id-${slug}`, slug, ducats })));
         }
+        if (url.endsWith("/v2/orders/recent")) return json([]);
+        const counts = ((window as Window & { bookCalls?: Record<string, number> }).bookCalls ??=
+          {});
         const orders = /\/v2\/orders\/item\/([a-z0-9_]+)/.exec(url);
+        if (orders) counts[orders[1]] = (counts[orders[1]] ?? 0) + 1;
         return json(orders ? (books[orders[1]] ?? []) : {});
       };
     }, PARTS);
@@ -90,11 +95,12 @@ test("Ducat deals group cheap prime parts by seller with a priced whisper", asyn
       sellers.evaluateAll((els) => els.map((el) => el.getAttribute("data-ducat-seller")));
 
     // Defaults: 45/65/100 ducat parts, at least 15 ducats per plat, in-game sellers.
-    await expect(sellers).toHaveCount(2);
-    await expect(view.locator("[data-ducat-scanned]")).toHaveAttribute("data-ducat-scanned", "3");
+    await expect(view.locator("[data-ducat-checked]")).toBeVisible();
+    await expect(sellers).toHaveCount(3);
+    // Spaced Name: one grip at 2p = 45 ducats.
     // Bravo: blade 3p + grip 2p + Lavos 5p = 190 ducats for 10p;
     // Alpha: 3 blades at 2p + grip 3p = 180 ducats for 9p.
-    expect(await names()).toEqual(["Bravo", "Alpha"]);
+    expect(await names()).toEqual(["Bravo", "Alpha", "Spaced Name"]);
     await expect(
       view.locator('[data-ducat-seller="Alpha"] [data-ducat-total-plat]'),
     ).toHaveAttribute("data-ducat-total-plat", "9");
@@ -102,9 +108,9 @@ test("Ducat deals group cheap prime parts by seller with a priced whisper", asyn
     // The sort is a dropdown with a direction toggle, like the other pages.
     const sort = view.locator("[data-ducat-sort] select");
     await sort.selectOption("ratio");
-    await expect.poll(names).toEqual(["Alpha", "Bravo"]);
+    await expect.poll(names).toEqual(["Spaced Name", "Alpha", "Bravo"]);
     await view.locator("[data-ducat-sort] .sort-control-direction").click();
-    await expect.poll(names).toEqual(["Bravo", "Alpha"]);
+    await expect.poll(names).toEqual(["Bravo", "Alpha", "Spaced Name"]);
     await sort.selectOption("ducats");
 
     await view.locator('[data-ducat-tier="15"]').click();
@@ -112,9 +118,9 @@ test("Ducat deals group cheap prime parts by seller with a priced whisper", asyn
       view.locator('[data-ducat-seller="Alpha"] [data-ducat-total-plat]'),
     ).toHaveAttribute("data-ducat-total-plat", "10");
     await view.locator("[data-ducat-min-ratio]").fill("20");
-    await expect(sellers).toHaveCount(2);
+    await expect(sellers).toHaveCount(3);
     await view.locator("[data-ducat-max-total]").fill("6");
-    await expect.poll(names).toEqual(["Alpha"]);
+    await expect.poll(names).toEqual(["Alpha", "Spaced Name"]);
     await view.locator("[data-ducat-max-total]").fill("");
     await view.locator("[data-ducat-min-ratio]").fill("15");
 
@@ -134,7 +140,26 @@ test("Ducat deals group cheap prime parts by seller with a priced whisper", asyn
       "data-ducat-selected",
       "7",
     );
+    // Opening the card re-checked Alpha's parts; the button does it again.
+    await expect(alpha.locator("[data-ducat-seller-checked]")).not.toHaveText(/-$/);
+    const calls = () =>
+      page.evaluate(
+        () =>
+          (window as Window & { bookCalls?: Record<string, number> }).bookCalls?.[
+            "orthos_prime_blade"
+          ] ?? 0,
+      );
+    const before = await calls();
+    await alpha.locator("[data-ducat-seller-refresh]").click();
+    await expect.poll(calls).toBeGreaterThan(before);
     await page.screenshot({ path: "test-results/market-ducat-deals.png" });
+
+    // A name with a space is quoted so the game finds the player.
+    const spaced = view.locator('[data-ducat-seller="Spaced Name"]');
+    await spaced.locator("[data-ducat-expand]").click();
+    await expect(spaced.locator('[data-ducat-whisper="0"]')).toHaveText(
+      '/w "Spaced Name" Hi! WTB: [Paris Prime Grip] 2p',
+    );
 
     expect(errors).toEqual([]);
   } finally {
