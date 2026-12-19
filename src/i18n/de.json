@@ -3004,6 +3004,7 @@
   "ducats.sellerChecked": "Preise geprüft {age}",
   "ducats.sellerChecking": "Prüfe diesen Verkäufer...",
   "ducats.sellerGone": "Dieser Verkäufer hat keine passenden Angebote mehr.",
+  "ducats.sellerFailed": "Dieser Verkäufer konnte nicht aktualisiert werden. Versuche es gleich noch einmal.",
   "profile.savedLoadouts": "Gespeicherte Ausrüstungen",
   "profile.loadoutNumber": "Ausrüstung {index}",
   "profile.publicLoadout": "Öffentliche Profilausrüstung",

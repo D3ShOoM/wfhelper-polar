@@ -3024,6 +3024,7 @@
   "ducats.sellerChecked": "Prices checked {age}",
   "ducats.sellerChecking": "Checking this seller...",
   "ducats.sellerGone": "That seller no longer has deals that match your filters.",
+  "ducats.sellerFailed": "Could not refresh this seller. Try again in a moment.",
   "profile.savedLoadouts": "Saved loadouts",
   "profile.loadoutNumber": "Loadout {index}",
   "profile.publicLoadout": "Public profile loadout",

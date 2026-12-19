@@ -3003,6 +3003,7 @@
   "ducats.sellerChecked": "价格检查于 {age}",
   "ducats.sellerChecking": "正在检查该卖家...",
   "ducats.sellerGone": "该卖家已没有符合筛选条件的优惠。",
+  "ducats.sellerFailed": "无法刷新该卖家，请稍后再试。",
   "profile.savedLoadouts": "已保存的配置",
   "profile.loadoutNumber": "配置 {index}",
   "profile.publicLoadout": "公开档案配置",

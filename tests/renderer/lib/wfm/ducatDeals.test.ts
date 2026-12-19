@@ -16,7 +16,11 @@ import {
 } from "../../../../src/lib/wfm/ducatDeals";
 import type { OrderBookEntry } from "../../../../src/lib/wfm/orderBook";
 import { orderWhisper } from "../../../../src/lib/wfm/orderRows";
-import { dealCandidates, recentDealSlugs } from "../../../../src/stores/ducatScan";
+import {
+  applySellerOrders,
+  dealCandidates,
+  recentDealSlugs,
+} from "../../../../src/stores/ducatScan";
 
 function order(
   userName: string,
@@ -289,5 +293,30 @@ describe("recentDealSlugs", () => {
     // The feed repeats the same snapshot for minutes; seen orders never reload again.
     const again = recentDealSlugs(feed, slugOfItem, ducatsOf, loaded, first.ids, 12);
     expect(again.slugs).toEqual([]);
+  });
+});
+
+describe("applySellerOrders", () => {
+  it("replaces one seller's orders in loaded books and leaves others alone", () => {
+    const books = {
+      orthos_prime_blade: { loadedAt: 1, sell: [order("Alpha", 2), order("Bravo", 3)] },
+      paris_prime_grip: { loadedAt: 1, sell: [order("alpha", 3)] },
+      lavos_prime_blueprint: { loadedAt: 1, sell: [order("Bravo", 5)] },
+    };
+    const fresh = new Map([
+      ["orthos_prime_blade", [order("Alpha", 1)]],
+      ["lavos_prime_blueprint", [order("Alpha", 4)]],
+      ["bo_prime_handle", [order("Alpha", 1)]],
+    ]);
+    const next = applySellerOrders(books, "Alpha", fresh);
+    const rows = (slug: string) =>
+      next[slug]?.sell.map((entry) => `${entry.userName}:${entry.platinum}`) ?? null;
+    expect(rows("orthos_prime_blade")).toEqual(["Bravo:3", "Alpha:1"]);
+    // Sold: gone, whatever the name's case.
+    expect(rows("paris_prime_grip")).toEqual([]);
+    // Newly listed on a loaded part: added.
+    expect(rows("lavos_prime_blueprint")).toEqual(["Bravo:5", "Alpha:4"]);
+    // A part never loaded stays unloaded.
+    expect(rows("bo_prime_handle")).toBeNull();
   });
 });

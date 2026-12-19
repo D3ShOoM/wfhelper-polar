@@ -43,6 +43,8 @@ export interface WfmOrderBookEntry extends UnitPricedListing {
   unitPlatinum: number;
   rank: number | null;
   avatar: string | null;
+  /** warframe.market profile slug; not always the lowercased name. */
+  userSlug?: string;
   /** Socketed Ayatan stars; only sculpture orders carry them. */
   amberStars?: number;
   cyanStars?: number;
@@ -89,6 +91,11 @@ export function parseOrderPlatform(order: Record<string, unknown>): string | nul
 export function parseOrderStatus(order: Record<string, unknown>): string | null {
   const user = order.user as Record<string, unknown> | undefined;
   return typeof user?.status === "string" ? user.status.toLowerCase() : null;
+}
+
+function parseOrderUserSlug(order: Record<string, unknown>): string | null {
+  const user = order.user as Record<string, unknown> | undefined;
+  return typeof user?.slug === "string" && user.slug.trim() ? user.slug.trim() : null;
 }
 
 function parseOrderAvatar(order: Record<string, unknown>): string | null {
@@ -232,6 +239,8 @@ export function normalizeWfmOrderBookSide(
         rank,
         avatar: parseOrderAvatar(order),
       };
+      const userSlug = parseOrderUserSlug(order);
+      if (userSlug) entry.userSlug = userSlug;
       const amberStars = parseStarCount(order.amberStars);
       const cyanStars = parseStarCount(order.cyanStars);
       if (amberStars !== undefined) entry.amberStars = amberStars;
