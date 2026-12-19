@@ -197,10 +197,25 @@ export function sortDucatSellers(
   return [...sellers].sort((a, b) => sign * compare(a, b) || bestDealFirst(a, b));
 }
 
-/** "[Name] x3 9p": brackets make the game link the item; the count only when
- *  buying more than one. */
+const BLUEPRINT_SUFFIX = " Blueprint";
+/** A blueprint for one of these builds the whole item, not a part. */
+const WHOLE_ITEM_RE = / Prime$| Collar$/;
+
+/** Item text the game accepts in chat. Only items, never blueprints, link:
+ *  "[Caliban Prime Blueprint]" is refused as not linkable and the message is
+ *  not sent. A part blueprint links its part, "[Caliban Prime Neuroptics]
+ *  Blueprint"; the main blueprint of a frame, weapon or companion builds an
+ *  item that never links either, so it stays plain text. Checked against the
+ *  game's recipe data for every prime part on warframe.market. */
+export function whisperItemText(name: string): string {
+  if (!name.endsWith(BLUEPRINT_SUFFIX)) return `[${name}]`;
+  const built = name.slice(0, -BLUEPRINT_SUFFIX.length);
+  return WHOLE_ITEM_RE.test(built) ? name : `[${built}]${BLUEPRINT_SUFFIX}`;
+}
+
+/** "[Name] x3 9p": the count only when buying more than one. */
 export function whisperLineText(name: string, quantity: number, platinum: number): string {
-  return `[${name}]${quantity > 1 ? ` x${quantity}` : ""} ${platinum}p`;
+  return `${whisperItemText(name)}${quantity > 1 ? ` x${quantity}` : ""} ${platinum}p`;
 }
 
 /** Buy whisper for one seller with a price per line, plus the total when there

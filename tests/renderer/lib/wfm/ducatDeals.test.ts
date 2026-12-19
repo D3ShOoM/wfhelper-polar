@@ -9,6 +9,7 @@ import {
   sortDucatSellers,
   sumLines,
   tradesNeeded,
+  whisperItemText,
   whisperLineText,
   type DucatFilter,
   type DucatPart,
@@ -150,6 +151,24 @@ describe("line quantities", () => {
   });
 });
 
+describe("whisperItemText", () => {
+  it("links parts, links the part a part blueprint builds and leaves main blueprints plain", () => {
+    expect(whisperItemText("Orthos Prime Blade")).toBe("[Orthos Prime Blade]");
+    expect(whisperItemText("Kavasa Prime Band")).toBe("[Kavasa Prime Band]");
+    expect(whisperItemText("Caliban Prime Neuroptics Blueprint")).toBe(
+      "[Caliban Prime Neuroptics] Blueprint",
+    );
+    expect(whisperItemText("Odonata Prime Harness Blueprint")).toBe(
+      "[Odonata Prime Harness] Blueprint",
+    );
+    expect(whisperItemText("Caliban Prime Blueprint")).toBe("Caliban Prime Blueprint");
+    expect(whisperItemText("Orthos Prime Blueprint")).toBe("Orthos Prime Blueprint");
+    expect(whisperItemText("Kavasa Prime Kubrow Collar Blueprint")).toBe(
+      "Kavasa Prime Kubrow Collar Blueprint",
+    );
+  });
+});
+
 describe("ducatWhisper", () => {
   it("links each item in brackets with its price and adds the total", () => {
     const lines = [
@@ -157,7 +176,7 @@ describe("ducatWhisper", () => {
       whisperLineText("Orthos Prime Blueprint", 3, 6),
     ];
     expect(ducatWhisper("Seller", lines, 8)).toEqual([
-      "/w Seller Hi! WTB: [Orthos Prime Blade] 2p, [Orthos Prime Blueprint] x3 6p - total 8p",
+      "/w Seller Hi! WTB: [Orthos Prime Blade] 2p, Orthos Prime Blueprint x3 6p - total 8p",
     ]);
     expect(ducatWhisper("Seller", [], 0)).toEqual([]);
   });
