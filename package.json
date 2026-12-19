@@ -1,6 +1,6 @@
 {
   "name": "wfhelper",
-  "version": "2.1.1-polar.5",
+  "version": "2.1.1-polar.6",
   "description": "Warframe companion: inventory, foundry, relic and riven scanning, market orders.",
   "main": ".electron-build/main.js",
   "desktopName": "wfhelper.desktop",
