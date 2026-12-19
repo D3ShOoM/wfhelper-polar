@@ -3016,7 +3016,7 @@
   "ducats.collapse": "Hide items",
   "ducats.lineTotal": "Line total",
   "ducats.selected": "Selected: {ducats} ducats for {platinum}p · {ratio} d/p · items: {items}, parts: {parts}",
-  "ducats.tradesAndTax": "Trades needed: {trades} (6 items each) · your trade tax is about {credits} credits at Maroo's Bazaar",
+  "ducats.trades": "Trades needed: {trades} (6 items each)",
   "ducats.copyPart": "Copy {part}/{total}",
   "profile.savedLoadouts": "Saved loadouts",
   "profile.loadoutNumber": "Loadout {index}",

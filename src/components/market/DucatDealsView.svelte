@@ -15,7 +15,6 @@
     DUCAT_TIERS,
     ducatSortStart,
     ducatWhisper,
-    estimateTradeTax,
     linePlatinum,
     loadDucatViewPrefs,
     saveDucatViewPrefs,
@@ -679,10 +678,7 @@
                 </div>
                 {#if sum.items > 0}
                   <div class="text-xs text-text-muted">
-                    {$translate("ducats.tradesAndTax", {
-                      trades: tradesNeeded(sum.items),
-                      credits: fmt(estimateTradeTax(sum.parts)),
-                    })}
+                    {$translate("ducats.trades", { trades: tradesNeeded(sum.items) })}
                   </div>
                 {/if}
               </div>

@@ -7,10 +7,6 @@ import { matchesSellerStatus, type SellerStatusFilter } from "./orderRows.js";
 export const DUCAT_TIERS = [15, 25, 45, 65, 100] as const;
 /** A trade window holds six items per side. */
 const ITEMS_PER_TRADE = 6;
-/** Base credit tax for receiving one prime part (common tier). */
-const PART_TRADE_TAX = 2_000;
-/** Maroo's Bazaar adds 10% to the base tax. */
-const BAZAAR_TAX_FACTOR = 1.1;
 /** In-game private messages are cut at 300 characters; keep a margin. */
 const WHISPER_MAX_LENGTH = 280;
 
@@ -58,13 +54,7 @@ export interface DucatViewPrefs extends DucatFilter {
   sortDirection: SortDirection;
 }
 
-const DUCAT_SORT_KEYS: readonly DucatSortKey[] = [
-  "ducats",
-  "ratio",
-  "platinum",
-  "items",
-  "seller",
-];
+const DUCAT_SORT_KEYS: readonly DucatSortKey[] = ["ducats", "ratio", "platinum", "items", "seller"];
 
 function positive(value: number | null): number | null {
   return value != null && Number.isFinite(value) && value > 0 ? value : null;
@@ -165,11 +155,6 @@ export function sumLines(picks: ReadonlyArray<{ line: DucatLine; quantity: numbe
   return { items: picks.length, parts, ducats, platinum };
 }
 
-/** Credits the buyer pays to receive `parts` prime parts at Maroo's Bazaar. */
-export function estimateTradeTax(parts: number): number {
-  return Math.round(parts * PART_TRADE_TAX * BAZAAR_TAX_FACTOR);
-}
-
 export function tradesNeeded(items: number): number {
   return Math.ceil(items / ITEMS_PER_TRADE);
 }
@@ -212,28 +197,36 @@ export function sortDucatSellers(
   return [...sellers].sort((a, b) => sign * compare(a, b) || bestDealFirst(a, b));
 }
 
-/** "Name x3 9p": the count only when buying more than one. */
+/** "[Name] x3 9p": brackets make the game link the item; the count only when
+ *  buying more than one. */
 export function whisperLineText(name: string, quantity: number, platinum: number): string {
-  return `${name}${quantity > 1 ? ` x${quantity}` : ""} ${platinum}p`;
+  return `[${name}]${quantity > 1 ? ` x${quantity}` : ""} ${platinum}p`;
 }
 
-/** Buy whisper for one seller with a price per line and the total. Trade chat
- *  is English, so this text is never translated. A message longer than the
- *  in-game limit is split; only the last part carries the total. */
+/** The game reads a name with a space only inside quotes. */
+function whisperTarget(userName: string): string {
+  return /\s/.test(userName) ? `"${userName}"` : userName;
+}
+
+/** Buy whisper for one seller with a price per line, plus the total when there
+ *  is more than one line. Trade chat is English, so this text is never
+ *  translated. A message longer than the in-game limit is split; only the last
+ *  part carries the total. */
 export function ducatWhisper(
   userName: string,
   lines: readonly string[],
   totalPlatinum: number,
   maxLength = WHISPER_MAX_LENGTH,
 ): string[] {
-  const total = ` - total ${totalPlatinum}p`;
-  const single = `/w ${userName} Hi! WTB: ${lines.join(", ")}${total}`;
   if (lines.length === 0) return [];
+  const target = whisperTarget(userName);
+  const total = lines.length > 1 ? ` - total ${totalPlatinum}p` : "";
+  const single = `/w ${target} Hi! WTB: ${lines.join(", ")}${total}`;
   if (single.length <= maxLength) return [single];
 
   // Room for the "(n/m)" marker is reserved up front so a chunk never overflows.
   const head = (index: number, count: number): string =>
-    `/w ${userName} Hi! WTB (${index}/${count}): `;
+    `/w ${target} Hi! WTB (${index}/${count}): `;
   const chunks: string[][] = [];
   let current: string[] = [];
   const budget = (isLast: boolean): number =>

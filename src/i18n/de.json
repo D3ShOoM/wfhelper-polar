@@ -2996,7 +2996,7 @@
   "ducats.collapse": "Teile ausblenden",
   "ducats.lineTotal": "Zeilensumme",
   "ducats.selected": "Ausgewählt: {ducats} Dukaten für {platinum} Platinum · {ratio} D/P · Gegenstände: {items}, Teile: {parts}",
-  "ducats.tradesAndTax": "Benötigte Handel: {trades} (je 6 Gegenstände) · deine Handelssteuer beträgt etwa {credits} Credits in Maroos Basar",
+  "ducats.trades": "Benötigte Handel: {trades} (je 6 Gegenstände)",
   "ducats.copyPart": "{part}/{total} kopieren",
   "profile.savedLoadouts": "Gespeicherte Ausrüstungen",
   "profile.loadoutNumber": "Ausrüstung {index}",

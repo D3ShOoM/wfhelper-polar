@@ -5,7 +5,6 @@ import {
   clampLineQuantity,
   defaultDucatViewPrefs,
   ducatWhisper,
-  estimateTradeTax,
   linePlatinum,
   sortDucatSellers,
   sumLines,
@@ -146,20 +145,31 @@ describe("line quantities", () => {
     expect(totals).toEqual({ items: 1, parts: 2, ducats: 90, platinum: 4 });
     expect(tradesNeeded(6)).toBe(1);
     expect(tradesNeeded(7)).toBe(2);
-    expect(estimateTradeTax(10)).toBe(22_000);
   });
 });
 
 describe("ducatWhisper", () => {
-  it("lists each line with its price and the total, without ducats", () => {
+  it("links each item in brackets with its price and adds the total", () => {
     const lines = [
       whisperLineText("Orthos Prime Blade", 1, 2),
       whisperLineText("Orthos Prime Blueprint", 3, 6),
     ];
     expect(ducatWhisper("Seller", lines, 8)).toEqual([
-      "/w Seller Hi! WTB: Orthos Prime Blade 2p, Orthos Prime Blueprint x3 6p - total 8p",
+      "/w Seller Hi! WTB: [Orthos Prime Blade] 2p, [Orthos Prime Blueprint] x3 6p - total 8p",
     ]);
     expect(ducatWhisper("Seller", [], 0)).toEqual([]);
+  });
+
+  it("leaves the total out for one item", () => {
+    expect(ducatWhisper("Seller", [whisperLineText("Paris Prime Grip", 2, 6)], 6)).toEqual([
+      "/w Seller Hi! WTB: [Paris Prime Grip] x2 6p",
+    ]);
+  });
+
+  it("quotes a seller name with a space", () => {
+    expect(ducatWhisper("Big Seller", [whisperLineText("Paris Prime Grip", 1, 3)], 3)).toEqual([
+      '/w "Big Seller" Hi! WTB: [Paris Prime Grip] 3p',
+    ]);
   });
 
   it("splits a long list so every message fits the chat limit", () => {

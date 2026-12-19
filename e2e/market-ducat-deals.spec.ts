@@ -122,13 +122,13 @@ test("Ducat deals group cheap prime parts by seller with a priced whisper", asyn
     await alpha.locator("[data-ducat-expand]").click();
     const whisper = alpha.locator('[data-ducat-whisper="0"]');
     await expect(whisper).toHaveText(
-      "/w Alpha Hi! WTB: Orthos Prime Blade x3 6p, Paris Prime Grip 3p, Bo Prime Handle 1p - total 10p",
+      "/w Alpha Hi! WTB: [Orthos Prime Blade] x3 6p, [Paris Prime Grip] 3p, [Bo Prime Handle] 1p - total 10p",
     );
     await alpha.locator('[data-ducat-qty="orthos_prime_blade"]').fill("2");
     await alpha.locator('[data-ducat-qty="orthos_prime_blade"]').blur();
     await alpha.locator('[data-ducat-pick="bo_prime_handle"]').uncheck();
     await expect(whisper).toHaveText(
-      "/w Alpha Hi! WTB: Orthos Prime Blade x2 4p, Paris Prime Grip 3p - total 7p",
+      "/w Alpha Hi! WTB: [Orthos Prime Blade] x2 4p, [Paris Prime Grip] 3p - total 7p",
     );
     await expect(alpha.locator("[data-ducat-selected]")).toHaveAttribute(
       "data-ducat-selected",

@@ -2995,7 +2995,7 @@
   "ducats.collapse": "隐藏物品",
   "ducats.lineTotal": "小计",
   "ducats.selected": "已选：{ducats} 杜卡德金币，共 {platinum} 白金 · {ratio} 杜卡德金币/白金 · 物品：{items}，部件：{parts}",
-  "ducats.tradesAndTax": "需要交易 {trades} 次（每次 6 件）· 在 Maroo 集市的交易税约 {credits} 现金",
+  "ducats.trades": "需要交易 {trades} 次（每次 6 件）",
   "ducats.copyPart": "复制 {part}/{total}",
   "profile.savedLoadouts": "已保存的配置",
   "profile.loadoutNumber": "配置 {index}",
