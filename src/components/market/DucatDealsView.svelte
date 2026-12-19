@@ -193,11 +193,14 @@
   }
 
   async function checkSeller(seller: DucatSeller): Promise<void> {
-    await refreshDucatSeller(
+    const userSlug = seller.lines.find((line) => line.entry.userSlug)?.entry.userSlug ?? null;
+    const ok = await refreshDucatSeller(
       seller.userName,
+      userSlug,
       seller.lines.map((line) => line.slug),
     );
-    if (!sellers.some((entry) => entry.userName === seller.userName)) {
+    if (!ok) onFeedback("ducats.sellerFailed");
+    else if (!sellers.some((entry) => entry.userName === seller.userName)) {
       onFeedback("ducats.sellerGone");
     }
   }

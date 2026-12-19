@@ -28,7 +28,10 @@ test("Ducat deals group cheap prime parts by seller with a priced whisper", asyn
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.addInitScript((parts) => {
-      const ingame = (name: string) => ({ ingameName: name, status: "ingame" });
+      // Profile slugs are not always the lowercased name, so Alpha's differs.
+      const slugOf = (name: string) =>
+        name === "Alpha" ? "alpha-1234" : name.toLowerCase().replace(/ /g, "-");
+      const ingame = (name: string) => ({ ingameName: name, slug: slugOf(name), status: "ingame" });
       const books: Record<string, unknown[]> = {
         orthos_prime_blade: [
           { type: "sell", platinum: 2, quantity: 3, user: ingame("Alpha") },
@@ -63,6 +66,29 @@ test("Ducat deals group cheap prime parts by seller with a priced whisper", asyn
           return json(parts.map(([slug, , ducats]) => ({ id: `id-${slug}`, slug, ducats })));
         }
         if (url.endsWith("/v2/orders/recent")) return json([]);
+        type Hooks = Window & {
+          sellerOrders?: Record<string, unknown[]>;
+          sellerCalls?: Record<string, number>;
+        };
+        const hooks = window as Hooks;
+        const sellerOrders = /\/v2\/orders\/user\/([^/?]+)$/.exec(url);
+        if (sellerOrders) {
+          const seller = decodeURIComponent(sellerOrders[1]);
+          hooks.sellerCalls ??= {};
+          hooks.sellerCalls[seller] = (hooks.sellerCalls[seller] ?? 0) + 1;
+          const listed = Object.entries(books).flatMap(([part, rows]) =>
+            (rows as Array<{ user: { slug?: string } }>)
+              .filter((row) => row.user.slug === seller)
+              .map((row) => ({ ...row, user: undefined, itemId: `id-${part}` })),
+          );
+          return json(hooks.sellerOrders?.[seller] ?? listed);
+        }
+        const profile = /\/v2\/user\/([^/?]+)$/.exec(url);
+        if (profile) {
+          const seller = decodeURIComponent(profile[1]);
+          const name = seller === "alpha-1234" ? "Alpha" : seller;
+          return json({ ingameName: name, slug: seller, status: "ingame" });
+        }
         const counts = ((window as Window & { bookCalls?: Record<string, number> }).bookCalls ??=
           {});
         const orders = /\/v2\/orders\/item\/([a-z0-9_]+)/.exec(url);
@@ -140,18 +166,43 @@ test("Ducat deals group cheap prime parts by seller with a priced whisper", asyn
       "data-ducat-selected",
       "7",
     );
-    // Opening the card re-checked Alpha's parts; the button does it again.
+    // Opening the card re-checked Alpha through his profile listing.
     await expect(alpha.locator("[data-ducat-seller-checked]")).not.toHaveText(/-$/);
-    const calls = () =>
+    const sellerCalls = () =>
       page.evaluate(
         () =>
-          (window as Window & { bookCalls?: Record<string, number> }).bookCalls?.[
-            "orthos_prime_blade"
+          (window as Window & { sellerCalls?: Record<string, number> }).sellerCalls?.[
+            "alpha-1234"
           ] ?? 0,
       );
-    const before = await calls();
+    expect(await sellerCalls()).toBeGreaterThan(0);
+
+    // He sold the grip and the handle and listed a Lavos since: one refresh shows all of it.
+    await page.evaluate(() => {
+      (window as Window & { sellerOrders?: Record<string, unknown[]> }).sellerOrders = {
+        "alpha-1234": [
+          {
+            type: "sell",
+            platinum: 2,
+            quantity: 3,
+            visible: true,
+            itemId: "id-orthos_prime_blade",
+          },
+          {
+            type: "sell",
+            platinum: 4,
+            quantity: 1,
+            visible: true,
+            itemId: "id-lavos_prime_blueprint",
+          },
+        ],
+      };
+    });
     await alpha.locator("[data-ducat-seller-refresh]").click();
-    await expect.poll(calls).toBeGreaterThan(before);
+    await expect(whisper).toHaveText(
+      "/w Alpha Hi! WTB: Lavos Prime Blueprint 4p, [Orthos Prime Blade] x2 4p - total 8p",
+    );
+    await expect(alpha.locator('[data-ducat-line="paris_prime_grip"]')).toHaveCount(0);
     await page.screenshot({ path: "test-results/market-ducat-deals.png" });
 
     // A name with a space is quoted so the game finds the player.

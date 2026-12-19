@@ -265,25 +265,107 @@ export function stopDucatScan(): void {
   ducatScan.update((state) => ({ ...state, scanning: null }));
 }
 
-/** Re-checks every part one seller lists, ahead of any background scan. */
+/** Replaces everything one seller lists in the loaded books with `fresh`
+ *  (sell orders by part). A part that isn't loaded is left alone: a book with
+ *  only his order would look complete. */
+export function applySellerOrders(
+  books: Readonly<Record<string, DucatBook>>,
+  userName: string,
+  fresh: ReadonlyMap<string, readonly OrderBookEntry[]>,
+): Record<string, DucatBook> {
+  const out: Record<string, DucatBook> = { ...books };
+  const name = userName.toLowerCase();
+  for (const [slug, book] of Object.entries(books)) {
+    const others = book.sell.filter((entry) => entry.userName.toLowerCase() !== name);
+    const his = fresh.get(slug) ?? [];
+    if (others.length === book.sell.length && his.length === 0) continue;
+    out[slug] = { ...book, sell: [...others, ...his] };
+  }
+  return out;
+}
+
+async function fetchWfmData(url: string): Promise<{ status: number; data: unknown }> {
+  await requestSlot("interactive");
+  return withAbortTimeout(FETCH_TIMEOUT_MS, async (signal) => {
+    const response = await fetch(url, { headers: WFM_HEADERS, signal });
+    if (!response.ok) return { status: response.status, data: null };
+    const body = (await response.json()) as { data?: unknown };
+    return { status: response.status, data: body.data ?? null };
+  });
+}
+
+/** One seller's whole listing and status in two requests: what he sold or
+ *  deleted drops out, changed prices and quantities update, and new parts he
+ *  listed since the last scan show up. A seller without a known profile slug
+ *  (an old saved scan) falls back to fetching each part's book. */
+async function loadSellerListing(userName: string, userSlug: string): Promise<boolean> {
+  const slug = encodeURIComponent(userSlug);
+  const [orders, profile] = [
+    await fetchWfmData(`https://api.warframe.market/v2/orders/user/${slug}`),
+    await fetchWfmData(`https://api.warframe.market/v2/user/${slug}`),
+  ];
+  const gone = orders.status === 404 || profile.status === 404;
+  if (!gone && (!Array.isArray(orders.data) || !profile.data || typeof profile.data !== "object")) {
+    return false;
+  }
+  const user = (profile.data ?? {}) as Record<string, unknown>;
+  const owner = {
+    ingameName: typeof user.ingameName === "string" ? user.ingameName : userName,
+    slug: userSlug,
+    status: typeof user.status === "string" ? user.status : null,
+  };
+  const bySlug = new Map<string, unknown[]>();
+  for (const raw of gone ? [] : (orders.data as unknown[])) {
+    const itemId = (raw as { itemId?: unknown } | null)?.itemId;
+    const part = typeof itemId === "string" ? slugById.get(itemId) : undefined;
+    if (!part) continue;
+    bySlug.set(part, [...(bySlug.get(part) ?? []), { ...(raw as object), user: owner }]);
+  }
+  const fresh = new Map<string, OrderBookEntry[]>();
+  for (const [part, raw] of bySlug) {
+    fresh.set(part, normalizeWfmOrderBookSide(raw, "sell", null, Number.MAX_SAFE_INTEGER));
+  }
+  ducatScan.update((state) => ({
+    ...state,
+    books: applySellerOrders(state.books, userName, fresh),
+  }));
+  schedulePersist();
+  return true;
+}
+
+/** Re-checks one seller, ahead of any background scan. False when it failed. */
 export async function refreshDucatSeller(
   userName: string,
+  userSlug: string | null,
   slugs: readonly string[],
-): Promise<void> {
-  if (get(ducatScan).sellerChecking[userName]) return;
+): Promise<boolean> {
+  if (get(ducatScan).sellerChecking[userName]) return true;
   ducatScan.update((state) => ({
     ...state,
     sellerChecking: { ...state.sellerChecking, [userName]: true },
   }));
+  let ok = true;
   try {
-    for (const slug of slugs) await loadBook(slug, "interactive");
+    if (userSlug && slugById.size > 0) {
+      ok = await loadSellerListing(userName, userSlug);
+    } else {
+      for (const slug of slugs) {
+        if ((await loadBook(slug, "interactive")) === "error") ok = false;
+      }
+    }
+  } catch (error) {
+    log.warn("[DucatDeals] seller refresh failed:", error);
+    ok = false;
   } finally {
     ducatScan.update((state) => ({
       ...state,
       sellerChecking: { ...state.sellerChecking, [userName]: false },
-      sellerCheckedAt: { ...state.sellerCheckedAt, [userName]: Date.now() },
+      sellerCheckedAt: ok
+        ? { ...state.sellerCheckedAt, [userName]: Date.now() }
+        : state.sellerCheckedAt,
     }));
   }
+  return ok;
 }
 
 /** Feed orders not acted on yet; the feed repeats an order for several minutes. */
@@ -355,8 +437,8 @@ export async function pollRecentDucatOrders(minRatio: number | null): Promise<vo
   ducatScan.update((current) => ({ ...current, lastRecentAt: Date.now() }));
 }
 
-// Saved compactly: [user, status, platinum, quantity, perTrade] per order.
-type SavedOrder = [string, string | null, number, number, number];
+// Saved compactly: [user, status, platinum, quantity, perTrade, user slug] per order.
+type SavedOrder = [string, string | null, number, number, number, string?];
 interface SavedBooks {
   lastFullScanAt: number | null;
   lastDealCheckAt: number | null;
@@ -387,13 +469,17 @@ function persistBooks(state: DucatScanState): void {
             entry.unitPlatinum > 0 &&
             value / entry.unitPlatinum >= PERSIST_MIN_RATIO,
         )
-        .map((entry) => [
-          entry.userName,
-          entry.status,
-          entry.platinum,
-          entry.quantity,
-          entry.perTrade,
-        ]),
+        .map((entry): SavedOrder => {
+          const order: SavedOrder = [
+            entry.userName,
+            entry.status,
+            entry.platinum,
+            entry.quantity,
+            entry.perTrade,
+          ];
+          if (entry.userSlug) order.push(entry.userSlug);
+          return order;
+        }),
     };
   }
   const saved: SavedBooks = {
@@ -416,7 +502,7 @@ interface RestoredBooks {
 
 function restoreOrder(order: unknown): OrderBookEntry | null {
   if (!Array.isArray(order)) return null;
-  const [userName, status, platinum, quantity, perTrade] = order as unknown[];
+  const [userName, status, platinum, quantity, perTrade, userSlug] = order as unknown[];
   if (typeof userName !== "string" || !userName) return null;
   const price = positiveOrNull(platinum);
   if (price == null) return null;
@@ -430,6 +516,7 @@ function restoreOrder(order: unknown): OrderBookEntry | null {
     unitPlatinum: price / pack,
     rank: null,
     avatar: null,
+    ...(typeof userSlug === "string" && userSlug ? { userSlug } : {}),
   };
 }
 
