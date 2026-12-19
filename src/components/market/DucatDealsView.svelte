@@ -406,17 +406,17 @@
       </div>
       <label class="grid gap-1">
         <span class="text-xs uppercase tracking-[0.05em] text-text-muted"
-          >{$translate("ducats.minItems")}</span
+          >{$translate("ducats.minParts")}</span
         >
         <input
           class={INPUT_CLASS}
           type="number"
           min="1"
           placeholder={$translate("filters.any")}
-          value={prefs.minItems ?? ""}
-          data-ducat-min-items
+          value={prefs.minParts ?? ""}
+          data-ducat-min-parts
           oninput={(event) => {
-            prefs.minItems = numberInput(event);
+            prefs.minParts = numberInput(event);
             sellerLimit = MAX_SELLERS;
           }}
         />

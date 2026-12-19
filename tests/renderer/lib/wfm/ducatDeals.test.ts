@@ -50,7 +50,7 @@ const FILTER: DucatFilter = {
   tiers: [15, 45, 65, 100],
   minRatio: null,
   status: "ingame",
-  minItems: null,
+  minParts: null,
   maxTotal: null,
 };
 
@@ -93,8 +93,11 @@ describe("buildDucatSellers", () => {
     ]);
     const tiers = buildDucatSellers(books, { ...FILTER, tiers: [100] });
     expect(tiers.map((s) => s.userName)).toEqual(["Bravo"]);
-    const size = buildDucatSellers(books, { ...FILTER, minItems: 3 });
+    // Alpha: 3 blades + grip + handle = 5 parts; Bravo: 3 single parts.
+    const size = buildDucatSellers(books, { ...FILTER, minParts: 3 });
     expect(size.map((s) => s.userName).sort()).toEqual(["Alpha", "Bravo"]);
+    const bigger = buildDucatSellers(books, { ...FILTER, minParts: 4 });
+    expect(bigger.map((s) => s.userName)).toEqual(["Alpha"]);
     const total = buildDucatSellers(books, { ...FILTER, maxTotal: 12 });
     expect(total.map((s) => s.userName)).toEqual(["Alpha"]);
     const everyone = buildDucatSellers(books, { ...FILTER, status: "all" });

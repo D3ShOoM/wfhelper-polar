@@ -2976,7 +2976,7 @@
   "ducats.title": "Dukaten-Angebote",
   "ducats.minRatio": "Min. Dukaten / Platinum",
   "ducats.ducatValue": "Dukaten pro Teil",
-  "ducats.minItems": "Min. Gegenstände",
+  "ducats.minParts": "Min. Teile",
   "ducats.maxTotal": "Max. Summe",
   "ducats.sort.ducats": "Dukaten gesamt",
   "ducats.sort.ratio": "Dukaten / Platinum",
