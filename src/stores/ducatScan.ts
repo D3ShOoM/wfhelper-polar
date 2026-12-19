@@ -27,8 +27,10 @@ export const SELLER_FRESH_MS = 2 * 60 * 1000;
 /** A part counts as a deal candidate at this share of the minimum ratio, so an
  *  order a little above the line still gets re-checked. */
 const DEAL_MARGIN = 0.8;
-/** Orders below this ratio are not worth keeping between sessions. */
-const PERSIST_MIN_RATIO = 8;
+/** Only orders that could still be a deal are kept between sessions: an
+ *  offline seller or a poor ratio is refetched by the next scan anyway. */
+const PERSIST_MIN_RATIO = 10;
+const PERSIST_STATUSES: ReadonlySet<string | null> = new Set(["ingame", "online"]);
 const PERSIST_KEY = "wf_market_ducat_books_v1";
 const PERSIST_DELAY_MS = 3_000;
 
@@ -284,10 +286,42 @@ export async function refreshDucatSeller(
   }
 }
 
-/** Merges the newest listings across every item into the loaded books, so a
- *  cheap part listed a minute ago shows without a scan. One request covers
- *  roughly the last few minutes of the whole market. */
-export async function pollRecentDucatOrders(): Promise<void> {
+/** Feed orders not acted on yet; the feed repeats an order for several minutes. */
+let seenRecentIds = new Set<string>();
+
+/** Parts whose book should be fetched again because the feed shows a new sell
+ *  order near the ratio line. Only parts already loaded count: a scan picks up
+ *  the rest. Returns the order ids of this feed so the next call skips them. */
+export function recentDealSlugs(
+  feed: readonly unknown[],
+  slugOfItem: ReadonlyMap<string, string>,
+  ducatsOf: ReadonlyMap<string, number>,
+  loaded: (slug: string) => boolean,
+  seen: ReadonlySet<string>,
+  floor: number,
+): { slugs: string[]; ids: Set<string> } {
+  const slugs = new Set<string>();
+  const ids = new Set<string>();
+  for (const raw of feed) {
+    if (!raw || typeof raw !== "object") continue;
+    const order = raw as Record<string, unknown>;
+    if (typeof order.id === "string") ids.add(order.id);
+    if (typeof order.id === "string" && seen.has(order.id)) continue;
+    const slug = typeof order.itemId === "string" ? slugOfItem.get(order.itemId) : undefined;
+    const ducats = slug ? ducatsOf.get(slug) : undefined;
+    if (!slug || ducats == null || !loaded(slug)) continue;
+    const [entry] = normalizeWfmOrderBookSide([order], "sell", null, 1);
+    if (entry && entry.unitPlatinum > 0 && ducats / entry.unitPlatinum >= floor) slugs.add(slug);
+  }
+  return { slugs: [...slugs], ids };
+}
+
+/** Looks at the newest listings across every item and re-fetches the parts
+ *  that got a possible deal, so a cheap part listed a minute ago shows without
+ *  a scan. The feed itself is a cached snapshot that keeps sold and deleted
+ *  orders for minutes, so its orders are never copied into a book: only the
+ *  part's own order book decides what is listed. */
+export async function pollRecentDucatOrders(minRatio: number | null): Promise<void> {
   if (slugById.size === 0) return;
   await requestSlot("background");
   let raw: unknown[];
@@ -305,28 +339,20 @@ export async function pollRecentDucatOrders(): Promise<void> {
     log.warn("[DucatDeals] recent orders failed:", error);
     return;
   }
-  const bySlug = new Map<string, unknown[]>();
-  for (const order of raw) {
-    const itemId = (order as { itemId?: unknown } | null)?.itemId;
-    const slug = typeof itemId === "string" ? slugById.get(itemId) : undefined;
-    if (!slug) continue;
-    bySlug.set(slug, [...(bySlug.get(slug) ?? []), order]);
-  }
-  ducatScan.update((state) => {
-    let books = state.books;
-    for (const [slug, orders] of bySlug) {
-      const book = books[slug];
-      // A part never loaded waits for its scan: a partial book would look complete.
-      if (!book) continue;
-      const fresh = normalizeWfmOrderBookSide(orders, "sell", null, Number.MAX_SAFE_INTEGER);
-      if (fresh.length === 0) continue;
-      const replaced = new Set(fresh.map((entry) => entry.userName));
-      const sell = [...book.sell.filter((entry) => !replaced.has(entry.userName)), ...fresh];
-      books = { ...books, [slug]: { ...book, sell } };
-    }
-    return { ...state, books, lastRecentAt: Date.now() };
-  });
-  schedulePersist();
+  const state = get(ducatScan);
+  const ducatsOf = new Map((state.parts ?? []).map((part) => [part.slug, part.ducats]));
+  const floor = minRatio != null && minRatio > 0 ? minRatio * DEAL_MARGIN : 0;
+  const { slugs, ids } = recentDealSlugs(
+    raw,
+    slugById,
+    ducatsOf,
+    (slug) => Boolean(get(ducatScan).books[slug]),
+    seenRecentIds,
+    floor,
+  );
+  seenRecentIds = ids;
+  for (const slug of slugs) await loadBook(slug, "background");
+  ducatScan.update((current) => ({ ...current, lastRecentAt: Date.now() }));
 }
 
 // Saved compactly: [user, status, platinum, quantity, perTrade] per order.
@@ -356,7 +382,10 @@ function persistBooks(state: DucatScanState): void {
       t: book.loadedAt,
       o: book.sell
         .filter(
-          (entry) => entry.unitPlatinum > 0 && value / entry.unitPlatinum >= PERSIST_MIN_RATIO,
+          (entry) =>
+            PERSIST_STATUSES.has(entry.status) &&
+            entry.unitPlatinum > 0 &&
+            value / entry.unitPlatinum >= PERSIST_MIN_RATIO,
         )
         .map((entry) => [
           entry.userName,
