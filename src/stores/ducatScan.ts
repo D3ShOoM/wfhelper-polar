@@ -2,6 +2,7 @@ import { get, writable } from "svelte/store";
 
 import { normalizeDucats } from "../../config/shared/numeric.js";
 import { WFM_HEADERS } from "../../config/shared/wfm.js";
+import { normalizeWfmOrderBookSide } from "../../config/shared/wfmOrders.js";
 import { withAbortTimeout } from "../../config/shared/fetchWithTimeout.js";
 import type { DucatPart } from "../lib/wfm/ducatDeals.js";
 import {
@@ -9,66 +10,152 @@ import {
   fetchItemOrderBookBySlug,
   type OrderBookEntry,
 } from "../lib/wfm/orderBook.js";
-import { loadQueueMarketData } from "../lib/tradeWorkbench/queueModel.js";
+import { readStoredJson, writeStorage } from "../lib/persistence.js";
 import { log } from "../lib/log.js";
 import type { ItemDbLookup, WfmItemsLookup } from "../types/ipc.js";
 
-/** A scanned book this old is fetched again when the tab opens. */
-const DUCAT_BOOK_STALE_MS = 10 * 60 * 1000;
-const ITEMS_TIMEOUT_MS = 20_000;
+// warframe.market allows about 3 requests a second; every ducat request shares
+// one gap so a seller refresh and a background scan together stay under it.
+const REQUEST_GAP_MS = 350;
+const FETCH_TIMEOUT_MS = 20_000;
+/** Everything is scanned again this often while the tab is open. */
+export const FULL_SCAN_EVERY_MS = 30 * 60 * 1000;
+/** Parts that had a deal are re-checked this often. */
+export const DEAL_CHECK_EVERY_MS = 2 * 60 * 1000;
+/** A seller's parts are re-checked when the card opens, if older than this. */
+export const SELLER_FRESH_MS = 2 * 60 * 1000;
+/** A part counts as a deal candidate at this share of the minimum ratio, so an
+ *  order a little above the line still gets re-checked. */
+const DEAL_MARGIN = 0.8;
+/** Orders below this ratio are not worth keeping between sessions. */
+const PERSIST_MIN_RATIO = 8;
+const PERSIST_KEY = "wf_market_ducat_books_v1";
+const PERSIST_DELAY_MS = 3_000;
 
 export interface DucatBook {
   sell: readonly OrderBookEntry[];
   loadedAt: number;
 }
 
+export type DucatScanMode = "deals" | "all";
+
 export interface DucatScanState {
   /** Null until the part list is known. */
   parts: DucatPart[] | null;
   partsFailed: boolean;
   books: Record<string, DucatBook>;
-  scanning: boolean;
+  scanning: DucatScanMode | null;
   done: number;
   total: number;
   /** Parts whose book failed in the latest scan. */
   failed: number;
+  lastFullScanAt: number | null;
+  lastDealCheckAt: number | null;
+  /** Latest poll of new listings across every item. */
+  lastRecentAt: number | null;
+  sellerChecking: Record<string, boolean>;
+  sellerCheckedAt: Record<string, number>;
 }
 
-const initial: DucatScanState = {
-  parts: null,
-  partsFailed: false,
-  books: {},
-  scanning: false,
-  done: 0,
-  total: 0,
-  failed: 0,
-};
+function initialState(): DucatScanState {
+  const saved = restoreBooks();
+  return {
+    parts: null,
+    partsFailed: false,
+    books: saved.books,
+    scanning: null,
+    done: 0,
+    total: 0,
+    failed: 0,
+    lastFullScanAt: saved.lastFullScanAt,
+    lastDealCheckAt: saved.lastDealCheckAt,
+    lastRecentAt: null,
+    sellerChecking: {},
+    sellerCheckedAt: {},
+  };
+}
 
 // Module state outlives the tab, so switching sub-tabs keeps a running scan
 // and its results.
-export const ducatScan = writable<DucatScanState>(initial);
+export const ducatScan = writable<DucatScanState>(initialState());
 
 let generation = 0;
 let partsRequest: Promise<void> | null = null;
+let slugById = new Map<string, string>();
+let nextSlotAt = 0;
+let interactiveWaiting = 0;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Ducat values straight from warframe.market, so a part the bundled item
- *  database doesn't know yet still counts. */
-async function fetchMarketDucats(): Promise<Map<string, number>> {
-  return withAbortTimeout(ITEMS_TIMEOUT_MS, async (signal) => {
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Waits for the next free request slot; a seller refresh goes before the scan. */
+async function requestSlot(priority: "interactive" | "background"): Promise<void> {
+  if (priority === "interactive") interactiveWaiting += 1;
+  try {
+    for (;;) {
+      if (priority === "background" && interactiveWaiting > 0) {
+        await sleep(100);
+        continue;
+      }
+      const now = Date.now();
+      if (now >= nextSlotAt) {
+        nextSlotAt = now + REQUEST_GAP_MS;
+        return;
+      }
+      await sleep(nextSlotAt - now);
+    }
+  } finally {
+    if (priority === "interactive") interactiveWaiting -= 1;
+  }
+}
+
+function setBook(slug: string, book: DucatBook): void {
+  ducatScan.update((state) => ({ ...state, books: { ...state.books, [slug]: book } }));
+  schedulePersist();
+}
+
+/** Fetches one part's sell orders; a part nobody lists counts as loaded. */
+async function loadBook(
+  slug: string,
+  priority: "interactive" | "background",
+): Promise<"ok" | "error"> {
+  await requestSlot(priority);
+  clearOrderBookCache(slug);
+  const result = await fetchItemOrderBookBySlug(slug, { priority });
+  if (result.status === "ok") {
+    setBook(slug, { sell: result.data.sell, loadedAt: result.data.timestamp });
+    return "ok";
+  }
+  if (result.status === "not_found") {
+    setBook(slug, { sell: [], loadedAt: Date.now() });
+    return "ok";
+  }
+  return "error";
+}
+
+interface MarketPart {
+  ducats: number;
+  id: string | null;
+}
+
+/** Ducat values (and item ids) straight from warframe.market, so a part the
+ *  bundled item database doesn't know yet still counts. */
+async function fetchMarketDucats(): Promise<Map<string, MarketPart>> {
+  return withAbortTimeout(FETCH_TIMEOUT_MS, async (signal) => {
     const response = await fetch("https://api.warframe.market/v2/items", {
       headers: WFM_HEADERS,
       signal,
     });
     if (!response.ok) throw new Error(`v2/items ${response.status}`);
     const body = (await response.json()) as { data?: unknown };
-    const out = new Map<string, number>();
+    const out = new Map<string, MarketPart>();
     if (!Array.isArray(body.data)) return out;
     for (const raw of body.data) {
       if (!raw || typeof raw !== "object") continue;
-      const item = raw as { slug?: unknown; ducats?: unknown };
+      const item = raw as { slug?: unknown; ducats?: unknown; id?: unknown };
       const ducats = normalizeDucats(item.ducats);
       if (typeof item.slug === "string" && ducats != null && ducats > 0) {
-        out.set(item.slug, ducats);
+        out.set(item.slug, { ducats, id: typeof item.id === "string" ? item.id : null });
       }
     }
     return out;
@@ -79,14 +166,15 @@ async function fetchMarketDucats(): Promise<Map<string, number>> {
 function buildDucatParts(
   lookup: WfmItemsLookup,
   db: ItemDbLookup,
-  marketDucats: ReadonlyMap<string, number>,
+  market: ReadonlyMap<string, MarketPart>,
 ): DucatPart[] {
   const bySlug = new Map<string, DucatPart>();
   for (const entry of Object.values(lookup)) {
     const slug = entry.url_name;
     if (!slug || bySlug.has(slug) || slug.endsWith("_set")) continue;
     const ducats =
-      marketDucats.get(slug) ?? (entry.gameRef ? normalizeDucats(db[entry.gameRef]?.ducats) : null);
+      market.get(slug)?.ducats ??
+      (entry.gameRef ? normalizeDucats(db[entry.gameRef]?.ducats) : null);
     if (ducats == null || ducats <= 0) continue;
     bySlug.set(slug, { slug, name: entry.item_name || slug, ducats });
   }
@@ -98,14 +186,17 @@ export function ensureDucatParts(lookup: WfmItemsLookup, db: ItemDbLookup): Prom
   if (get(ducatScan).parts && !get(ducatScan).partsFailed) return Promise.resolve();
   if (Object.keys(lookup).length === 0) return Promise.resolve();
   partsRequest ??= (async () => {
-    let marketDucats = new Map<string, number>();
+    let market = new Map<string, MarketPart>();
     try {
-      marketDucats = await fetchMarketDucats();
+      market = await fetchMarketDucats();
     } catch (error) {
       // The item database still knows the ducats of every part but the newest.
       log.warn("[DucatDeals] v2/items failed, using the item database:", error);
     }
-    const parts = buildDucatParts(lookup, db, marketDucats);
+    const parts = buildDucatParts(lookup, db, market);
+    const known = new Set(parts.map((part) => part.slug));
+    slugById = new Map();
+    for (const [slug, { id }] of market) if (id && known.has(slug)) slugById.set(id, slug);
     ducatScan.update((state) => ({ ...state, parts, partsFailed: parts.length === 0 }));
   })().finally(() => {
     partsRequest = null;
@@ -113,66 +204,225 @@ export function ensureDucatParts(lookup: WfmItemsLookup, db: ItemDbLookup): Prom
   return partsRequest;
 }
 
-/** Fetches the books of `slugs` one after another at the app's market pace.
- *  Without `force`, books fetched in the last few minutes are kept. */
-export async function scanDucatBooks(slugs: readonly string[], force: boolean): Promise<void> {
+/** Parts worth re-checking often: any order near the ratio line, plus parts
+ *  never loaded. Without a minimum ratio every part counts. */
+export function dealCandidates(
+  state: Pick<DucatScanState, "books">,
+  scope: readonly DucatPart[],
+  minRatio: number | null,
+): string[] {
+  if (minRatio == null || minRatio <= 0) return scope.map((part) => part.slug);
+  const floor = minRatio * DEAL_MARGIN;
+  return scope
+    .filter((part) => {
+      const book = state.books[part.slug];
+      if (!book) return true;
+      return book.sell.some(
+        (entry) => entry.unitPlatinum > 0 && part.ducats / entry.unitPlatinum >= floor,
+      );
+    })
+    .map((part) => part.slug);
+}
+
+/** Fetches `slugs` one after another. A new scan replaces a running one. */
+export async function scanDucatBooks(slugs: readonly string[], mode: DucatScanMode): Promise<void> {
   const token = ++generation;
-  const now = Date.now();
-  const books = get(ducatScan).books;
-  const targets = slugs.filter(
-    (slug) => force || !books[slug] || now - books[slug].loadedAt > DUCAT_BOOK_STALE_MS,
-  );
-  if (targets.length === 0) {
-    ducatScan.update((state) => ({ ...state, scanning: false }));
+  if (slugs.length === 0) {
+    ducatScan.update((state) => ({ ...state, scanning: null }));
     return;
   }
   ducatScan.update((state) => ({
     ...state,
-    scanning: true,
+    scanning: mode,
     done: 0,
-    total: targets.length,
+    total: slugs.length,
     failed: 0,
   }));
   let failed = 0;
-  await loadQueueMarketData(
-    targets.map((slug) => ({ rowId: slug })),
-    {
-      isCancelled: () => token !== generation,
-      fetchBook: async ({ rowId }) => {
-        if (force) clearOrderBookCache(rowId);
-        const result = await fetchItemOrderBookBySlug(rowId, { priority: "background" });
-        if (token !== generation) return null;
-        if (result.status === "ok") {
-          const book: DucatBook = { sell: result.data.sell, loadedAt: result.data.timestamp };
-          ducatScan.update((state) => ({ ...state, books: { ...state.books, [rowId]: book } }));
-          return { sell: result.data.sell, buy: result.data.buy };
-        }
-        // A part nobody lists has no book; only a real failure counts.
-        if (result.status === "error") failed += 1;
-        return null;
-      },
-      onRow: () => {
-        if (token !== generation) return;
-        ducatScan.update((state) => ({ ...state, done: state.done + 1, failed }));
-      },
-    },
-  );
-  if (token !== generation) return;
-  ducatScan.update((state) => ({ ...state, scanning: false, failed }));
+  for (const slug of slugs) {
+    if (token !== generation) return;
+    const result = await loadBook(slug, "background");
+    if (token !== generation) return;
+    if (result === "error") failed += 1;
+    ducatScan.update((state) => ({ ...state, done: state.done + 1, failed }));
+  }
+  const now = Date.now();
+  ducatScan.update((state) => ({
+    ...state,
+    scanning: null,
+    failed,
+    lastDealCheckAt: now,
+    lastFullScanAt: mode === "all" ? now : state.lastFullScanAt,
+  }));
+  schedulePersist();
 }
 
 /** Stops a running scan; books already fetched stay. */
 export function stopDucatScan(): void {
   generation += 1;
-  ducatScan.update((state) => ({ ...state, scanning: false }));
+  ducatScan.update((state) => ({ ...state, scanning: null }));
 }
 
-/** Oldest book among `slugs`, so nothing on screen is older. */
-export function oldestDucatBook(state: DucatScanState, slugs: readonly string[]): number | null {
-  let oldest: number | null = null;
-  for (const slug of slugs) {
-    const book = state.books[slug];
-    if (book) oldest = Math.min(oldest ?? Infinity, book.loadedAt);
+/** Re-checks every part one seller lists, ahead of any background scan. */
+export async function refreshDucatSeller(
+  userName: string,
+  slugs: readonly string[],
+): Promise<void> {
+  if (get(ducatScan).sellerChecking[userName]) return;
+  ducatScan.update((state) => ({
+    ...state,
+    sellerChecking: { ...state.sellerChecking, [userName]: true },
+  }));
+  try {
+    for (const slug of slugs) await loadBook(slug, "interactive");
+  } finally {
+    ducatScan.update((state) => ({
+      ...state,
+      sellerChecking: { ...state.sellerChecking, [userName]: false },
+      sellerCheckedAt: { ...state.sellerCheckedAt, [userName]: Date.now() },
+    }));
   }
-  return oldest;
+}
+
+/** Merges the newest listings across every item into the loaded books, so a
+ *  cheap part listed a minute ago shows without a scan. One request covers
+ *  roughly the last few minutes of the whole market. */
+export async function pollRecentDucatOrders(): Promise<void> {
+  if (slugById.size === 0) return;
+  await requestSlot("background");
+  let raw: unknown[];
+  try {
+    raw = await withAbortTimeout(FETCH_TIMEOUT_MS, async (signal) => {
+      const response = await fetch("https://api.warframe.market/v2/orders/recent", {
+        headers: WFM_HEADERS,
+        signal,
+      });
+      if (!response.ok) throw new Error(`orders/recent ${response.status}`);
+      const body = (await response.json()) as { data?: unknown };
+      return Array.isArray(body.data) ? body.data : [];
+    });
+  } catch (error) {
+    log.warn("[DucatDeals] recent orders failed:", error);
+    return;
+  }
+  const bySlug = new Map<string, unknown[]>();
+  for (const order of raw) {
+    const itemId = (order as { itemId?: unknown } | null)?.itemId;
+    const slug = typeof itemId === "string" ? slugById.get(itemId) : undefined;
+    if (!slug) continue;
+    bySlug.set(slug, [...(bySlug.get(slug) ?? []), order]);
+  }
+  ducatScan.update((state) => {
+    let books = state.books;
+    for (const [slug, orders] of bySlug) {
+      const book = books[slug];
+      // A part never loaded waits for its scan: a partial book would look complete.
+      if (!book) continue;
+      const fresh = normalizeWfmOrderBookSide(orders, "sell", null, Number.MAX_SAFE_INTEGER);
+      if (fresh.length === 0) continue;
+      const replaced = new Set(fresh.map((entry) => entry.userName));
+      const sell = [...book.sell.filter((entry) => !replaced.has(entry.userName)), ...fresh];
+      books = { ...books, [slug]: { ...book, sell } };
+    }
+    return { ...state, books, lastRecentAt: Date.now() };
+  });
+  schedulePersist();
+}
+
+// Saved compactly: [user, status, platinum, quantity, perTrade] per order.
+type SavedOrder = [string, string | null, number, number, number];
+interface SavedBooks {
+  lastFullScanAt: number | null;
+  lastDealCheckAt: number | null;
+  books: Record<string, { t: number; o: SavedOrder[] }>;
+}
+
+function schedulePersist(): void {
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    persistBooks(get(ducatScan));
+  }, PERSIST_DELAY_MS);
+}
+
+function persistBooks(state: DucatScanState): void {
+  const ducats = new Map((state.parts ?? []).map((part) => [part.slug, part.ducats]));
+  if (ducats.size === 0) return;
+  const books: SavedBooks["books"] = {};
+  for (const [slug, book] of Object.entries(state.books)) {
+    const value = ducats.get(slug);
+    if (value == null) continue;
+    books[slug] = {
+      t: book.loadedAt,
+      o: book.sell
+        .filter(
+          (entry) => entry.unitPlatinum > 0 && value / entry.unitPlatinum >= PERSIST_MIN_RATIO,
+        )
+        .map((entry) => [
+          entry.userName,
+          entry.status,
+          entry.platinum,
+          entry.quantity,
+          entry.perTrade,
+        ]),
+    };
+  }
+  const saved: SavedBooks = {
+    lastFullScanAt: state.lastFullScanAt,
+    lastDealCheckAt: state.lastDealCheckAt,
+    books,
+  };
+  writeStorage(PERSIST_KEY, JSON.stringify(saved));
+}
+
+function positiveOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+interface RestoredBooks {
+  books: Record<string, DucatBook>;
+  lastFullScanAt: number | null;
+  lastDealCheckAt: number | null;
+}
+
+function restoreOrder(order: unknown): OrderBookEntry | null {
+  if (!Array.isArray(order)) return null;
+  const [userName, status, platinum, quantity, perTrade] = order as unknown[];
+  if (typeof userName !== "string" || !userName) return null;
+  const price = positiveOrNull(platinum);
+  if (price == null) return null;
+  const pack = positiveOrNull(perTrade) ?? 1;
+  return {
+    userName,
+    status: typeof status === "string" ? status : null,
+    platinum: price,
+    quantity: positiveOrNull(quantity) ?? 1,
+    perTrade: pack,
+    unitPlatinum: price / pack,
+    rank: null,
+    avatar: null,
+  };
+}
+
+/** A broken save only costs the cached scan. */
+function normalizeSavedBooks(parsed: unknown): RestoredBooks {
+  const out: RestoredBooks = { books: {}, lastFullScanAt: null, lastDealCheckAt: null };
+  if (!parsed || typeof parsed !== "object") return out;
+  const saved = parsed as Record<string, unknown>;
+  out.lastFullScanAt = positiveOrNull(saved.lastFullScanAt);
+  out.lastDealCheckAt = positiveOrNull(saved.lastDealCheckAt);
+  if (!saved.books || typeof saved.books !== "object") return out;
+  for (const [slug, raw] of Object.entries(saved.books as Record<string, unknown>)) {
+    if (!raw || typeof raw !== "object") continue;
+    const entry = raw as { t?: unknown; o?: unknown };
+    const loadedAt = positiveOrNull(entry.t);
+    if (loadedAt == null || !Array.isArray(entry.o)) continue;
+    const sell = entry.o.map(restoreOrder).filter((order) => order !== null);
+    out.books[slug] = { sell, loadedAt };
+  }
+  return out;
+}
+
+function restoreBooks(): RestoredBooks {
+  return readStoredJson(PERSIST_KEY, normalizeSavedBooks, () => normalizeSavedBooks(null));
 }

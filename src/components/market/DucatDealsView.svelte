@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
 
   import ItemImage from "../ItemImage.svelte";
   import SortControl from "../SortControl.svelte";
@@ -33,14 +33,21 @@
   import { itemDb, wfmItems } from "../../stores/data.js";
   import { marketSession } from "../../stores/market.js";
   import {
+    DEAL_CHECK_EVERY_MS,
+    dealCandidates,
     ducatScan,
     ensureDucatParts,
-    oldestDucatBook,
+    FULL_SCAN_EVERY_MS,
+    pollRecentDucatOrders,
+    refreshDucatSeller,
     scanDucatBooks,
+    SELLER_FRESH_MS,
     stopDucatScan,
   } from "../../stores/ducatScan.js";
 
   const MAX_SELLERS = 40;
+  /** New listings across the market are pulled this often while the tab is open. */
+  const RECENT_POLL_MS = 60_000;
   const INPUT_CLASS =
     "w-[4.6rem] rounded-[var(--radius-md)] border border-border bg-bg-raised px-[0.4rem] py-[0.3rem] text-[0.78rem] text-text-primary focus:border-accent focus:shadow-[0_0_0_2px_color-mix(in_oklab,var(--accent)_30%,transparent)] focus:outline-none";
   const THUMBS_PER_CARD = 8;
@@ -87,8 +94,6 @@
   const parts = $derived($ducatScan.parts ?? []);
   const scope = $derived(parts.filter((part) => prefs.tiers.includes(part.ducats)));
   const scopeSlugs = $derived(scope.map((part) => part.slug));
-  const scanned = $derived(scope.filter((part) => $ducatScan.books[part.slug]).length);
-  const updatedAt = $derived(oldestDucatBook($ducatScan, scopeSlugs));
   const sellers = $derived.by(() => {
     const books = scope.flatMap((part) => {
       const book = $ducatScan.books[part.slug];
@@ -122,33 +127,83 @@
     void ensureDucatParts($wfmItems, $itemDb);
   });
 
-  // A new ducat value scans only the parts not loaded yet.
+  // A new ducat value only loads what is missing or due.
   let lastScope = "";
   $effect(() => {
     const key = scopeSlugs.join(",");
     if (!key || key === lastScope) return;
     lastScope = key;
-    void scanDucatBooks(scopeSlugs, false);
+    untrack(autoRefresh);
   });
+
+  let stopPoll: (() => void) | null = null;
 
   onMount(() => {
     stopClock = useInterval(() => {
       now = Date.now();
     }, 1_000);
+    stopPoll = useInterval(() => {
+      void pollRecentDucatOrders().then(autoRefresh);
+    }, RECENT_POLL_MS);
   });
 
   onDestroy(() => {
     if (copiedTimer) clearTimeout(copiedTimer);
     if (feedbackTimer) clearTimeout(feedbackTimer);
     stopClock?.();
+    stopPoll?.();
   });
+
+  /** Parts with a deal first, so the list fills in early during a full scan. */
+  function allPartsDealsFirst(): string[] {
+    const deals = dealCandidates($ducatScan, scope, prefs.minRatio);
+    const first = new Set(deals);
+    return [...deals, ...scopeSlugs.filter((slug) => !first.has(slug))];
+  }
+
+  /** A full scan every half hour; in between only the parts that had a deal. */
+  function autoRefresh(): void {
+    const state = $ducatScan;
+    if (state.scanning || scope.length === 0) return;
+    const at = Date.now();
+    if (state.lastFullScanAt == null || at - state.lastFullScanAt > FULL_SCAN_EVERY_MS) {
+      void scanDucatBooks(allPartsDealsFirst(), "all");
+      return;
+    }
+    const missing = scope.some((part) => !state.books[part.slug]);
+    if (
+      missing ||
+      state.lastDealCheckAt == null ||
+      at - state.lastDealCheckAt > DEAL_CHECK_EVERY_MS
+    ) {
+      void scanDucatBooks(dealCandidates(state, scope, prefs.minRatio), "deals");
+    }
+  }
 
   function refresh(): void {
     if ($ducatScan.scanning) {
       stopDucatScan();
       return;
     }
-    void scanDucatBooks(scopeSlugs, true);
+    void scanDucatBooks(dealCandidates($ducatScan, scope, prefs.minRatio), "deals");
+  }
+
+  function scanAll(): void {
+    void scanDucatBooks(allPartsDealsFirst(), "all");
+  }
+
+  async function checkSeller(seller: DucatSeller): Promise<void> {
+    await refreshDucatSeller(
+      seller.userName,
+      seller.lines.map((line) => line.slug),
+    );
+    if (!sellers.some((entry) => entry.userName === seller.userName)) {
+      onFeedback("ducats.sellerGone");
+    }
+  }
+
+  function ageText(at: number | null | undefined): string {
+    return at != null ? formatLoadAge(at, now, $locale) : "-";
   }
 
   function toggleTier(tier: number): void {
@@ -181,8 +236,13 @@
     return Number.isFinite(value) && value > 0 ? value : null;
   }
 
-  function toggleExpanded(userName: string): void {
-    expanded = { ...expanded, [userName]: !expanded[userName] };
+  function toggleExpanded(seller: DucatSeller): void {
+    const opening = !expanded[seller.userName];
+    expanded = { ...expanded, [seller.userName]: opening };
+    const checkedAt = $ducatScan.sellerCheckedAt[seller.userName];
+    if (opening && (checkedAt == null || Date.now() - checkedAt > SELLER_FRESH_MS)) {
+      void checkSeller(seller);
+    }
   }
 
   function isPicked(seller: DucatSeller, line: DucatLine): boolean {
@@ -415,23 +475,28 @@
       {#if $ducatScan.partsFailed}
         <span class="text-danger">{$translate("ducats.partsFailed")}</span>
       {:else if $ducatScan.scanning}
-        <span data-ducat-progress
-          >{$translate("ducats.scanning", {
-            done: fmt($ducatScan.done),
-            total: fmt($ducatScan.total),
-          })}</span
+        <span data-ducat-progress={$ducatScan.scanning}
+          >{$translate(
+            $ducatScan.scanning === "all" ? "ducats.scanningAll" : "ducats.scanningDeals",
+            { done: fmt($ducatScan.done), total: fmt($ducatScan.total) },
+          )}</span
         >
-      {:else if updatedAt != null}
-        <span data-ducat-scanned={scanned}
-          >{$translate("ducats.scanned", {
-            count: fmt(scanned),
-            age: formatLoadAge(updatedAt, now, $locale),
+      {:else if $ducatScan.lastDealCheckAt != null}
+        <span data-ducat-checked
+          >{$translate("ducats.checkedStatus", {
+            deals: ageText($ducatScan.lastDealCheckAt),
+            all: ageText($ducatScan.lastFullScanAt),
           })}</span
         >
       {/if}
       {#if $ducatScan.failed > 0 && !$ducatScan.scanning}
         <span class="text-warning" data-ducat-failed={$ducatScan.failed}
           >{$translate("ducats.someFailed", { count: $ducatScan.failed })}</span
+        >
+      {/if}
+      {#if !$ducatScan.scanning}
+        <button class="link-btn" data-ducat-scan-all onclick={scanAll}
+          >{$translate("ducats.scanAll")}</button
         >
       {/if}
       <button class="btn-secondary btn-sm" data-ducat-refresh onclick={refresh}
@@ -553,7 +618,7 @@
               class="btn-secondary btn-sm min-w-[104px]"
               aria-expanded={open}
               data-ducat-expand
-              onclick={() => toggleExpanded(seller.userName)}
+              onclick={() => toggleExpanded(seller)}
               >{open ? $translate("ducats.collapse") : $translate("common.details")}</button
             >
           </div>
@@ -681,6 +746,22 @@
                     {$translate("ducats.trades", { trades: tradesNeeded(sum.items) })}
                   </div>
                 {/if}
+                <div class="flex items-center gap-2 text-xs text-text-muted">
+                  <button
+                    class="btn-secondary btn-sm"
+                    disabled={$ducatScan.sellerChecking[seller.userName] === true}
+                    data-ducat-seller-refresh
+                    onclick={() => void checkSeller(seller)}
+                    >{$translate("ducats.refreshSeller")}</button
+                  >
+                  <span data-ducat-seller-checked
+                    >{$ducatScan.sellerChecking[seller.userName]
+                      ? $translate("ducats.sellerChecking")
+                      : $translate("ducats.sellerChecked", {
+                          age: ageText($ducatScan.sellerCheckedAt[seller.userName] ?? null),
+                        })}</span
+                  >
+                </div>
               </div>
               <div class="ml-auto grid min-w-[min(520px,100%)] flex-1 gap-2">
                 {#each messages as message, index (index)}

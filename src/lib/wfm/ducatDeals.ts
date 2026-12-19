@@ -1,7 +1,7 @@
 import type { SortDirection } from "../../types/filters.js";
 import { readStoredJson, writeStorage } from "../persistence.js";
 import type { OrderBookEntry } from "./orderBook.js";
-import { matchesSellerStatus, type SellerStatusFilter } from "./orderRows.js";
+import { matchesSellerStatus, whisperTarget, type SellerStatusFilter } from "./orderRows.js";
 
 /** Ducat values prime parts come in. */
 export const DUCAT_TIERS = [15, 25, 45, 65, 100] as const;
@@ -201,11 +201,6 @@ export function sortDucatSellers(
  *  buying more than one. */
 export function whisperLineText(name: string, quantity: number, platinum: number): string {
   return `[${name}]${quantity > 1 ? ` x${quantity}` : ""} ${platinum}p`;
-}
-
-/** The game reads a name with a space only inside quotes. */
-function whisperTarget(userName: string): string {
-  return /\s/.test(userName) ? `"${userName}"` : userName;
 }
 
 /** Buy whisper for one seller with a price per line, plus the total when there

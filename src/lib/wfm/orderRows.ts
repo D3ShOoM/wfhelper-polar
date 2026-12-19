@@ -16,6 +16,11 @@ export function sellerStatusLabelKey(status: string | null): MessageKey {
   return "common.offline";
 }
 
+/** The game reads a name with a space only inside quotes. */
+export function whisperTarget(userName: string): string {
+  return /\s/.test(userName) ? `"${userName}"` : userName;
+}
+
 /** Whisper that answers `entry`: a sell order gets a buy message and back. */
 export function orderWhisper(
   t: Translator,
@@ -25,14 +30,14 @@ export function orderWhisper(
 ): string {
   if (entry.perTrade > 1) {
     return t(side === "sell" ? "common.whisperBuyBulk" : "common.whisperSellBulk", {
-      user: entry.userName,
+      user: whisperTarget(entry.userName),
       item: itemText,
       count: entry.perTrade,
       platinum: entry.platinum,
     });
   }
   return t(side === "sell" ? "common.whisperBuy" : "common.whisperSell", {
-    user: entry.userName,
+    user: whisperTarget(entry.userName),
     item: itemText,
     platinum: entry.platinum,
   });
