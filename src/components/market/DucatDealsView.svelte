@@ -143,7 +143,7 @@
       now = Date.now();
     }, 1_000);
     stopPoll = useInterval(() => {
-      void pollRecentDucatOrders().then(autoRefresh);
+      void pollRecentDucatOrders(prefs.minRatio).then(autoRefresh);
     }, RECENT_POLL_MS);
   });
 

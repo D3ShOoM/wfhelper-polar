@@ -16,7 +16,7 @@ import {
 } from "../../../../src/lib/wfm/ducatDeals";
 import type { OrderBookEntry } from "../../../../src/lib/wfm/orderBook";
 import { orderWhisper } from "../../../../src/lib/wfm/orderRows";
-import { dealCandidates } from "../../../../src/stores/ducatScan";
+import { dealCandidates, recentDealSlugs } from "../../../../src/stores/ducatScan";
 
 function order(
   userName: string,
@@ -249,5 +249,45 @@ describe("orderWhisper", () => {
       '/w "Big Seller"',
     );
     expect(orderWhisper(t as never, "sell", order("Solo", 3), "Item")).toBe("/w Solo");
+  });
+});
+
+describe("recentDealSlugs", () => {
+  const slugOfItem = new Map([
+    ["i-blade", "orthos_prime_blade"],
+    ["i-grip", "paris_prime_grip"],
+    ["i-bp", "lavos_prime_blueprint"],
+  ]);
+  const ducatsOf = new Map([
+    ["orthos_prime_blade", 45],
+    ["paris_prime_grip", 45],
+    ["lavos_prime_blueprint", 100],
+  ]);
+  const feedOrder = (id: string, itemId: string, platinum: number, type = "sell") => ({
+    id,
+    itemId,
+    type,
+    platinum,
+    quantity: 1,
+    visible: true,
+    user: { ingameName: `U-${id}`, status: "ingame" },
+  });
+
+  it("asks for a fresh book only for new cheap sell orders on loaded parts", () => {
+    const feed = [
+      feedOrder("a", "i-blade", 3),
+      feedOrder("b", "i-grip", 9),
+      feedOrder("c", "i-bp", 2),
+      feedOrder("d", "i-blade", 1, "buy"),
+      feedOrder("e", "i-unknown", 1),
+    ];
+    const loaded = (slug: string) => slug !== "lavos_prime_blueprint";
+    const first = recentDealSlugs(feed, slugOfItem, ducatsOf, loaded, new Set(), 12);
+    expect(first.slugs).toEqual(["orthos_prime_blade"]);
+    expect([...first.ids].sort()).toEqual(["a", "b", "c", "d", "e"]);
+
+    // The feed repeats the same snapshot for minutes; seen orders never reload again.
+    const again = recentDealSlugs(feed, slugOfItem, ducatsOf, loaded, first.ids, 12);
+    expect(again.slugs).toEqual([]);
   });
 });
