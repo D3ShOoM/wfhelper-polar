@@ -1,0 +1,85 @@
+name: Polar release
+
+# Push a tag like v2.1.1-polar.9: this builds the Windows installer and
+# publishes it as a GitHub release. Installed Polar builds read latest.yml
+# from the newest release and offer the update in the app.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # The tag is the version. Set it before install so pnpm does not re-sync.
+      - name: Set version from tag
+        shell: bash
+        run: pnpm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Windows installer
+        run: |
+          pnpm run verify:onnx-models
+          pnpm run build
+          pnpm exec electron-builder --win nsis --publish never
+
+      - name: Verify packaged Windows runtime
+        run: pnpm run test:packaged release/win-unpacked/WFHelper.exe
+
+      - name: Preserve failed acceptance evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-acceptance
+          path: test-results/
+          if-no-files-found: ignore
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $pkg = Get-Content package.json | ConvertFrom-Json
+          $productName = $pkg.build.productName
+          $version = $pkg.version
+          $paths = @(
+            "release/latest.yml",
+            "release/$productName-$version-Setup.exe",
+            "release/$productName-$version-Setup.exe.blockmap"
+          )
+          foreach ($path in $paths) {
+            if (-not (Test-Path $path)) { throw "Missing release asset: $path" }
+          }
+          gh release view "$env:GITHUB_REF_NAME" --repo "$env:GITHUB_REPOSITORY" *> $null
+          if ($LASTEXITCODE -ne 0) {
+            # Not a draft or prerelease: the updater only reads the latest full release.
+            gh release create "$env:GITHUB_REF_NAME" $paths `
+              --repo "$env:GITHUB_REPOSITORY" `
+              --title "WFHelper Polar $version" `
+              --generate-notes `
+              --latest
+            if ($LASTEXITCODE -ne 0) { throw "Failed to create release $env:GITHUB_REF_NAME" }
+          } else {
+            gh release upload "$env:GITHUB_REF_NAME" $paths --clobber --repo "$env:GITHUB_REPOSITORY"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to upload to $env:GITHUB_REF_NAME" }
+          }
