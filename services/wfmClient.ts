@@ -93,6 +93,23 @@ function _extractCsrfMeta(html: string): string | null {
   return contentFirst?.[1] ?? null;
 }
 
+// WFM answers /auctions/search with an empty list (200, `auctions: []`) to any
+// browser-style User-Agent, so riven searches name the app instead.
+function _appUa(): string {
+  let version = "2";
+  try {
+    const electron = require("electron") as typeof import("electron");
+    if (electron?.app?.getVersion) version = electron.app.getVersion() || version;
+  } catch {
+    // plain node (tests, scripts) - no electron runtime
+  }
+  return `WFHelper/${version} (+https://github.com/WFHelper/WFHelper)`;
+}
+
+function _isAuctionSearch(path: string): boolean {
+  return path.startsWith("/auctions/search");
+}
+
 // We ARE a Chromium runtime - identify as one when the plain UA gets scored.
 function _browserUa(): string {
   const os = process.platform === "win32" ? "Windows NT 10.0; Win64; x64" : "X11; Linux x86_64";
@@ -396,9 +413,11 @@ async function _request(
   // Prevent retries from retaining stale auth.
   headers = { ...headers };
   // Ride the earned clearance: the cookie only passes with the UA it was
-  // earned under, so both travel together on every request.
-  if (_clearanceUa) headers["User-Agent"] = _clearanceUa;
-  if (_clearanceCookie) {
+  // earned under, so both travel together on every request - unless the caller
+  // pinned its own User-Agent (auction searches).
+  const explicitUa = !!headers["User-Agent"];
+  if (_clearanceUa && !explicitUa) headers["User-Agent"] = _clearanceUa;
+  if (_clearanceCookie && !explicitUa) {
     headers["Cookie"] = headers["Cookie"]
       ? `${headers["Cookie"]}; ${_clearanceCookie}`
       : _clearanceCookie;
@@ -703,6 +722,7 @@ function _coreRequest(
         const token = _getToken();
         const headers: Record<string, string> = {
           ...WFM_BASE_HEADERS,
+          ...(method === "GET" && _isAuctionSearch(path) ? { "User-Agent": _appUa() } : {}),
           ...baseHeaders,
           ...extraHeaders,
         };
