@@ -135,7 +135,7 @@ export function buildDucatSellers(
   return out;
 }
 
-export interface DucatTotals {
+interface DucatTotals {
   items: number;
   parts: number;
   ducats: number;
@@ -201,12 +201,10 @@ const BLUEPRINT_SUFFIX = " Blueprint";
 /** A blueprint for one of these builds the whole item, not a part. */
 const WHOLE_ITEM_RE = / Prime$| Collar$/;
 
-/** Item text the game accepts in chat. Only items, never blueprints, link:
- *  "[Caliban Prime Blueprint]" is refused as not linkable and the message is
- *  not sent. A part blueprint links its part, "[Caliban Prime Neuroptics]
- *  Blueprint"; the main blueprint of a frame, weapon or companion builds an
- *  item that never links either, so it stays plain text. Checked against the
- *  game's recipe data for every prime part on warframe.market. */
+/** Item text the game accepts in chat: items link, blueprints never do (the game
+ *  refuses the message). A part blueprint links its part, "[Caliban Prime
+ *  Neuroptics] Blueprint"; a main blueprint stays plain text. Checked against
+ *  the game's recipe data for every prime part on warframe.market. */
 export function whisperItemText(name: string): string {
   if (!name.endsWith(BLUEPRINT_SUFFIX)) return `[${name}]`;
   const built = name.slice(0, -BLUEPRINT_SUFFIX.length);

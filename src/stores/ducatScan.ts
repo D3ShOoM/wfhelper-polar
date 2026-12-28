@@ -34,14 +34,14 @@ const PERSIST_STATUSES: ReadonlySet<string | null> = new Set(["ingame", "online"
 const PERSIST_KEY = "wf_market_ducat_books_v1";
 const PERSIST_DELAY_MS = 3_000;
 
-export interface DucatBook {
+interface DucatBook {
   sell: readonly OrderBookEntry[];
   loadedAt: number;
 }
 
-export type DucatScanMode = "deals" | "all";
+type DucatScanMode = "deals" | "all";
 
-export interface DucatScanState {
+interface DucatScanState {
   /** Null until the part list is known. */
   parts: DucatPart[] | null;
   partsFailed: boolean;
@@ -398,11 +398,10 @@ export function recentDealSlugs(
   return { slugs: [...slugs], ids };
 }
 
-/** Looks at the newest listings across every item and re-fetches the parts
- *  that got a possible deal, so a cheap part listed a minute ago shows without
- *  a scan. The feed itself is a cached snapshot that keeps sold and deleted
- *  orders for minutes, so its orders are never copied into a book: only the
- *  part's own order book decides what is listed. */
+/** Re-fetches parts the newest listings may have made a deal, so a cheap part
+ *  listed a minute ago shows without a scan. The feed is a cached snapshot that
+ *  keeps sold orders for minutes, so it never fills a book: only the part's own
+ *  order book decides what is listed. */
 export async function pollRecentDucatOrders(minRatio: number | null): Promise<void> {
   if (slugById.size === 0) return;
   await requestSlot("background");
