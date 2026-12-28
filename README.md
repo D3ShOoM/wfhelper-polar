@@ -1,3 +1,69 @@
+# WFHelper (Polar edition)
+
+> **This is a personal build of WFHelper**, kept by D3ShOoM for himself and friends. It is
+> [SunlessDantes/WFHelper](https://github.com/SunlessDantes/WFHelper) 2.2.2 (the community
+> fork where WFHelper development continues) plus the changes listed below, and it updates
+> itself from this repository's releases. The app and all credit belong to the WFHelper
+> authors. Report problems with this build here, not upstream.
+>
+> **Who makes the changes:** they are written by **Polar**, D3ShOoM's AI coding agent, and
+> tested and approved by D3ShOoM. That is why every Polar commit here shows D3ShOoM as the
+> author with [Polar](https://github.com/apps/polar-d3shoom) (the 🐻‍❄️ bot) as co-author.
+
+## Download and install
+
+1. Open the [latest release](https://github.com/D3ShOoM/wfhelper-polar/releases/latest).
+2. Under **Assets**, download `WFHelper-<version>-Setup.exe` (Windows 10/11, 64-bit).
+3. Run it. The installer is not code-signed, so Windows SmartScreen may warn:
+   click **More info** → **Run anyway**.
+4. Choose the install folder (the default is fine) and finish. WFHelper starts on its own.
+
+Notes:
+
+- **Updating:** the app checks this repository a few seconds after start and every 6 hours.
+  When a new version is out, an update window shows what's new: click **Download**, then
+  **Restart & install**. You can also press **Check updates** in the bottom bar.
+- **Coming from the official WFHelper or the SunlessDantes build:** this build uses the same
+  app ID and data folder (`%APPDATA%\wfhelper`), so installing it replaces that install and
+  keeps your settings, inventory and warframe.market sign-in. Their updater no longer runs.
+- **Coming from an older Polar zip build:** zip copies never update themselves. Install the
+  Setup.exe once, then delete the old unzipped folder.
+- **Going back:** uninstall this one (your data stays), then install the
+  [SunlessDantes release](https://github.com/SunlessDantes/WFHelper/releases/latest).
+- Only Windows builds are published here. The beta-updates setting does nothing here:
+  Polar builds are only published as stable releases.
+
+## What is different from SunlessDantes/WFHelper
+
+![Ducats tab](.github/screenshots/polar-ducats.png)
+
+**New: Ducats tab** (Market → Ducats). Finds warframe.market sellers who sell prime parts
+cheaply enough to turn into ducats for Baro Ki'Teer.
+
+- Filters: minimum ducats per platinum, which ducat values to include (15/25/45/65/100),
+  seller status (in game, on site, all), minimum part count and maximum total price.
+- Sort by total ducats, ducats per plat, total price, part count or seller name.
+- Each seller card adds up that seller's matching parts: total ducats, total plat, ducats per plat.
+- Untick parts or change quantities and the totals update, including how many trades it takes
+  (6 items per trade window).
+- **Copy whisper** builds the in-game message with item links, the price of each line and
+  the total, split into several messages when it would pass the 300-character chat limit.
+- **Refresh seller** re-reads that seller's whole listing in about a second, so you don't
+  whisper someone whose parts are already sold.
+- Keeps itself current: deal parts are re-checked, new listings are polled every minute,
+  and **Scan all parts** does a full pass.
+
+**Changed: updates come from this repository**, not from the SunlessDantes releases, so
+their update can't overwrite these changes. New SunlessDantes releases are brought in here
+and published as a new Polar version. Versions read `<their version>-polar.<n>`.
+
+The full list of changes is in the
+[commit history](https://github.com/D3ShOoM/wfhelper-polar/compare/v2.2.2...main).
+
+---
+
+The rest of this page is the SunlessDantes WFHelper README.
+
 # WFHelper
 
 Unofficial Warframe companion app for Windows and Linux. It reads your
