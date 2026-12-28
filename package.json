@@ -1,6 +1,6 @@
 {
   "name": "wfhelper",
-  "version": "0.0.0",
+  "version": "2.2.2-polar.1",
   "description": "Warframe companion: inventory, foundry, relic and riven scanning, market orders.",
   "main": ".electron-build/main.js",
   "desktopName": "wfhelper.desktop",
@@ -246,18 +246,18 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "SunlessDantes",
-        "repo": "WFHelper",
+        "owner": "D3ShOoM",
+        "repo": "wfhelper-polar",
         "releaseType": "release"
       }
     ]
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/SunlessDantes/WFHelper.git"
+    "url": "https://github.com/D3ShOoM/wfhelper-polar.git"
   },
   "bugs": {
-    "url": "https://github.com/SunlessDantes/WFHelper/issues"
+    "url": "https://github.com/D3ShOoM/wfhelper-polar/issues"
   },
-  "homepage": "https://github.com/SunlessDantes/WFHelper#readme"
+  "homepage": "https://github.com/D3ShOoM/wfhelper-polar#readme"
 }

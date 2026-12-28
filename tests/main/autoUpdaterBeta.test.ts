@@ -182,6 +182,18 @@ describe("beta updates setting", () => {
     expect(updater.getUpdateState().status).not.toBe("available");
   });
 
+  it("offers a polar edition release while betas are off", async () => {
+    const updater = await loadUpdater();
+    updater.initialize(fakeWindow);
+
+    emit("update-available", { version: "2.2.2-polar.2" });
+
+    expect(updater.getUpdateState()).toMatchObject({
+      status: "available",
+      version: "2.2.2-polar.2",
+    });
+  });
+
   it("offers a prerelease when betas are on", async () => {
     const updater = await loadUpdater();
     updater.setBetaUpdatesEnabled(true);

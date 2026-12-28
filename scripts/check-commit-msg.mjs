@@ -40,7 +40,10 @@ function git(args) {
 
 function auditMessage(message, label, problems) {
   const lines = message.split(/\r?\n/).filter((line) => !line.startsWith("#"));
-  while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
+  // Polar fork: a Co-authored-by trailer credits the AI agent; it is not a body.
+  const trailing = () => lines[lines.length - 1]?.trim() ?? null;
+  while (lines.length > 0 && (trailing() === "" || /^Co-authored-by: /i.test(trailing())))
+    lines.pop();
 
   const subject = (lines[0] ?? "").trim();
   const body = lines.slice(1).join("\n").trim();

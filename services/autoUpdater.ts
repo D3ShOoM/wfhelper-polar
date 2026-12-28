@@ -98,8 +98,11 @@ function normalizeReleaseNotes(notes: UpdateInfo["releaseNotes"]): string | null
 }
 
 // A semver prerelease part ("2.3.0-beta.1"); build metadata ("+x") is ignored.
+// Polar edition: "2.2.2-polar.1" is a stable Polar release, not a beta.
 function isPrereleaseVersion(version: string | null | undefined): boolean {
-  return !!version && version.split("+")[0].includes("-");
+  if (!version) return false;
+  const core = version.split("+")[0];
+  return core.includes("-") && !/-polar\.\d+$/.test(core);
 }
 
 // A prerelease that must not be offered or installed while betas are off.
